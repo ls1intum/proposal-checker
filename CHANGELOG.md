@@ -18,6 +18,10 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - Improvement, revision summary and conflict data are returned only to users who may read the review, and a
   comparison only uses earlier versions of the same document owner and student.
 - Logout through a link on another site is refused.
+- A review's result reaches the browser only after it is saved. With 50 reviews running at once, new reviews
+  get 503 and are not started.
+- Sharing answers 409 when a link with weaker settings (no password, later expiry) already exists.
+- Logs contain no model output or provider messages, only error kinds and codes.
 
 ### Added
 

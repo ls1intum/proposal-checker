@@ -69,6 +69,7 @@ Secrets (`secrets` in the chart, stored in a Kubernetes Secret):
 | `AUTH_SECRET` | At least 32 characters; encrypts session tokens and login cookies. Generate with `openssl rand -base64 32` |
 | `AUTH_KEYCLOAK_SECRET` | Keycloak client secret |
 | `DATABASE_URL` | PostgreSQL connection string (when the bundled database is off) |
+| `PGPASSWORD` | Optional: the database password, when `DATABASE_URL` has none (the bundled database uses this) |
 | `METRICS_TOKEN` | Bearer token for `/metrics`. Empty disables the metrics port |
 | `CLOUD_LLM_API_KEY`, `CLOUD_LLM_BASE_URL`, `CLOUD_LLM_INSTRUCTOR_MODEL`, `CLOUD_LLM_STUDENT_MODEL`, `CLOUD_LLM_API_VERSION` | Cloud provider (Logos gateway or an Azure OpenAI endpoint) |
 | `LOGOS_LLM_API_KEY`, `LOGOS_LLM_BASE_URL`, `LOGOS_LLM_MODEL` | Logos open-weight model |
