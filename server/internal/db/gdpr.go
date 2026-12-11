@@ -4,9 +4,27 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
+
+// pgTimestampJSON matches a timestamptz as PostgreSQL writes it in JSON.
+var pgTimestampJSON = regexp.MustCompile(`"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?[+-]\d{2}:\d{2}"`)
+
+// jsTimestamps rewrites timestamps to the format the former server sent
+// (node-pg Date, then toISOString: UTC, milliseconds truncated, "Z").
+// It works on the JSON text so the column order of each row stays.
+func jsTimestamps(raw []byte) []byte {
+	return pgTimestampJSON.ReplaceAllFunc(raw, func(m []byte) []byte {
+		t, err := time.Parse("2006-01-02T15:04:05.999999999-07:00", string(m[1:len(m)-1]))
+		if err != nil {
+			return m
+		}
+		return []byte(`"` + t.UTC().Truncate(time.Millisecond).Format("2006-01-02T15:04:05.000Z") + `"`)
+	})
+}
 
 // queryJSONRows returns the rows of a query as a list of JSON objects.
 func queryJSONRows(ctx context.Context, q interface {
@@ -17,7 +35,7 @@ func queryJSONRows(ctx context.Context, q interface {
 		return nil, err
 	}
 	var out []json.RawMessage
-	err := json.Unmarshal(raw, &out)
+	err := json.Unmarshal(jsTimestamps(raw), &out)
 	return out, err
 }
 
