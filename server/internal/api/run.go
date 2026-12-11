@@ -118,22 +118,30 @@ func (s *Server) startRun(spec runSpec) {
 			if u != nil {
 				p.PromptTokens, p.CompletionTokens, p.ReasoningTokens = u.InputTokens, u.OutputTokens, u.ReasoningTokens
 			}
-			if err := s.DB.InsertCheckPerformance(bg, p); err != nil {
+			// A stalled database must not block the check worker (and the pipeline timeout).
+			pctx, pcancel := context.WithTimeout(bg, 10*time.Second)
+			defer pcancel()
+			if err := s.DB.InsertCheckPerformance(pctx, p); err != nil {
 				slog.Error("failed to record check metrics", "group", g, "error", err)
 			}
 		},
 		OnResult: func(fb *llm.MergedFeedback) {
-			send("result", map[string]any{"feedback": fb})
-			send("done", map[string]any{})
-			s.Sessions.SetStatus(spec.ID, "done", retry)
+			// Only the winner of the final transition writes (a cancel may have won).
+			if !s.Sessions.Finish(spec.ID, "done", retry,
+				sessions.NamedEvent{Name: "result", Data: map[string]any{"feedback": fb}},
+				sessions.NamedEvent{Name: "done", Data: map[string]any{}}) {
+				return
+			}
 			metrics.ReviewsFinished.WithLabelValues("done").Inc()
-			if err := s.DB.CompleteReview(bg, spec.ID, fb, spec.Meta, retry); err != nil {
+			wctx, wcancel := context.WithTimeout(bg, 30*time.Second)
+			defer wcancel()
+			if err := s.DB.CompleteReview(wctx, spec.ID, fb, spec.Meta, retry); err != nil {
 				slog.Error("DB complete failed", "review", spec.ID, "error", err)
 				return
 			}
-			prev, err := s.DB.GetPreviousVersionReviewID(bg, spec.ID)
+			prev, err := s.DB.GetPreviousVersionReviewID(wctx, spec.ID)
 			if err == nil && prev != nil {
-				if _, err := s.DB.GenerateRevisionSummary(bg, *prev, spec.ID); err != nil {
+				if _, err := s.DB.GenerateRevisionSummary(wctx, *prev, spec.ID); err != nil {
 					slog.Error("revision summary generation failed", "error", err)
 				}
 			}
@@ -141,10 +149,13 @@ func (s *Server) startRun(spec runSpec) {
 		OnError: func(msg string) {
 			clean := sanitizeError(msg)
 			slog.Error("review failed", "review", spec.ID, "error", msg)
-			send("error", map[string]any{"error": clean})
-			s.Sessions.SetStatus(spec.ID, "error", retry)
+			if !s.Sessions.Finish(spec.ID, "error", retry, sessions.NamedEvent{Name: "error", Data: map[string]any{"error": clean}}) {
+				return
+			}
 			metrics.ReviewsFinished.WithLabelValues("error").Inc()
-			if err := s.DB.FailReview(bg, spec.ID, clean, spec.Meta, retry); err != nil {
+			wctx, wcancel := context.WithTimeout(bg, 30*time.Second)
+			defer wcancel()
+			if err := s.DB.FailReview(wctx, spec.ID, clean, spec.Meta, retry); err != nil {
 				slog.Error("DB fail failed", "review", spec.ID, "error", err)
 			}
 		},

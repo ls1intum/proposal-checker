@@ -167,3 +167,53 @@ func TestUnknownSession(t *testing.T) {
 		t.Fatal("unknown session active")
 	}
 }
+
+func TestFinishHasOneWinner(t *testing.T) {
+	st := newTestStore()
+	id := st.Create(Options{})
+	if !st.Cancel(id, "Cancelled by user") {
+		t.Fatal("cancel lost against nobody")
+	}
+	if st.Finish(id, "done", 0, NamedEvent{"result", map[string]any{}}, NamedEvent{"done", map[string]any{}}) {
+		t.Fatal("result won after cancel")
+	}
+	_, replay, _, _, _ := st.Subscribe(id)
+	if got := names(replay); len(got) != 1 || got[0] != "error" {
+		t.Fatalf("replay = %v, want [error]", got)
+	}
+
+	id2 := st.Create(Options{})
+	if !st.Finish(id2, "done", 0, NamedEvent{"result", map[string]any{}}, NamedEvent{"done", map[string]any{}}) {
+		t.Fatal("result lost against nobody")
+	}
+	if st.Cancel(id2, "late") {
+		t.Fatal("cancel won after result")
+	}
+	_, replay, _, _, _ = st.Subscribe(id2)
+	if got := names(replay); len(got) != 2 || got[0] != "result" || got[1] != "done" {
+		t.Fatalf("replay = %v, want [result done]", got)
+	}
+}
+
+func TestEvictionKeepsRunningAndClosesStreams(t *testing.T) {
+	st := newTestStore()
+	first := st.Create(Options{}) // running, oldest
+	done := st.Create(Options{})
+	st.SetStatus(done, "done", -1)
+	_, _, sub, _, _ := st.Subscribe(done)
+	for len(st.All()) < maxSessions {
+		st.Create(Options{})
+	}
+	st.Create(Options{}) // at the cap: evicts the oldest finished session
+	if st.Get(first) == nil {
+		t.Fatal("running session was evicted")
+	}
+	if st.Get(done) != nil {
+		t.Fatal("finished session was not evicted")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if got := sub.Next(ctx); got != nil || ctx.Err() != nil {
+		t.Fatalf("stream of the evicted session did not end: %v, ctx %v", got, ctx.Err())
+	}
+}

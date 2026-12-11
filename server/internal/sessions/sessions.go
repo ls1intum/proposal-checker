@@ -33,6 +33,7 @@ type Event struct {
 type Subscriber struct {
 	mu     sync.Mutex
 	queue  []Event
+	closed bool
 	notify chan struct{}
 }
 
@@ -48,7 +49,19 @@ func (s *Subscriber) push(e Event) {
 	}
 }
 
-// Next waits for the next batch of events. It returns nil when ctx ends.
+// close ends the subscription; Next returns nil once the queue is empty.
+func (s *Subscriber) close() {
+	s.mu.Lock()
+	s.closed = true
+	s.mu.Unlock()
+	select {
+	case s.notify <- struct{}{}:
+	default:
+	}
+}
+
+// Next waits for the next batch of events. It returns nil when ctx ends or
+// the session was removed.
 func (s *Subscriber) Next(ctx context.Context) []Event {
 	for {
 		s.mu.Lock()
@@ -57,6 +70,10 @@ func (s *Subscriber) Next(ctx context.Context) []Event {
 			s.queue = nil
 			s.mu.Unlock()
 			return q
+		}
+		if s.closed {
+			s.mu.Unlock()
+			return nil
 		}
 		s.mu.Unlock()
 		select {
@@ -134,23 +151,43 @@ func (st *Store) cleanup() {
 			ttl = sessionTTL
 		}
 		if now.Sub(s.CreatedAt) > ttl {
-			delete(st.sessions, id)
+			st.removeLocked(id)
 		}
 	}
 }
 
+// removeLocked deletes a session and ends its open streams.
+func (st *Store) removeLocked(id string) {
+	s := st.sessions[id]
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	for sub := range s.subs {
+		sub.close()
+	}
+	s.subs = map[*Subscriber]bool{}
+	s.mu.Unlock()
+	delete(st.sessions, id)
+}
+
+// evictIfNeeded removes the oldest finished session at the cap. Running
+// sessions are never evicted (their pipelines still send events).
 func (st *Store) evictIfNeeded() {
 	if len(st.sessions) < maxSessions {
 		return
 	}
 	var oldest *Session
 	for _, s := range st.sessions {
-		if oldest == nil || (s.Status() != "running" && oldest.Status() == "running") || s.CreatedAt.Before(oldest.CreatedAt) {
+		if s.Status() == "running" {
+			continue
+		}
+		if oldest == nil || s.CreatedAt.Before(oldest.CreatedAt) {
 			oldest = s
 		}
 	}
 	if oldest != nil {
-		delete(st.sessions, oldest.ID)
+		st.removeLocked(oldest.ID)
 	}
 }
 
@@ -215,19 +252,48 @@ func (st *Store) SetCancel(id string, cancel context.CancelFunc) {
 }
 
 // Cancel ends a running session with an error event and aborts its pipeline.
+// It reports false when the session already finished (the other side won).
 func (st *Store) Cancel(id, reason string) bool {
 	s := st.Get(id)
-	if s == nil || s.Status() != "running" {
+	if s == nil {
 		return false
 	}
-	st.Emit(id, "error", map[string]any{"error": reason}, -1)
-	st.SetStatus(id, "error", -1)
+	if !st.Finish(id, "error", -1, NamedEvent{"error", map[string]any{"error": reason}}) {
+		return false
+	}
 	s.mu.Lock()
 	c := s.cancel
 	s.mu.Unlock()
 	if c != nil {
 		c()
 	}
+	return true
+}
+
+// NamedEvent is an event for Finish.
+type NamedEvent struct {
+	Name string
+	Data any
+}
+
+// Finish atomically emits the final events and moves a running session to
+// status. Only the first caller wins; it returns false for every later one,
+// and when expectedRetry >= 0 does not match the current attempt.
+func (st *Store) Finish(id, status string, expectedRetry int, events ...NamedEvent) bool {
+	s := st.Get(id)
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.status != "running" || (expectedRetry >= 0 && s.RetryCount != expectedRetry) {
+		return false
+	}
+	for _, e := range events {
+		st.emitLocked(s, e.Name, e.Data)
+	}
+	s.status = status
+	s.pruneLocked()
 	return true
 }
 
@@ -263,6 +329,10 @@ func (st *Store) Emit(id, event string, data any, expectedRetry int) {
 	if s.status != "running" || (expectedRetry >= 0 && s.RetryCount != expectedRetry) {
 		return
 	}
+	st.emitLocked(s, event, data)
+}
+
+func (st *Store) emitLocked(s *Session, event string, data any) {
 	ts := st.now().UnixMilli()
 	ev := Event{Name: event, Data: stamp(data, ts), TS: ts}
 	s.events = append(s.events, ev)
@@ -271,18 +341,13 @@ func (st *Store) Emit(id, event string, data any, expectedRetry int) {
 	}
 }
 
-// SetStatus finishes a session and prunes transient events (keeps the last per source).
-func (st *Store) SetStatus(id, status string, expectedRetry int) {
-	s := st.Get(id)
-	if s == nil {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if expectedRetry >= 0 && s.RetryCount != expectedRetry {
-		return
-	}
-	s.status = status
+// SetStatus finishes a session without final events (see Finish).
+func (st *Store) SetStatus(id, status string, expectedRetry int) bool {
+	return st.Finish(id, status, expectedRetry)
+}
+
+// pruneLocked drops transient events except the last one per source.
+func (s *Session) pruneLocked() {
 	seen := map[string]bool{}
 	keep := make([]bool, len(s.events))
 	for i := len(s.events) - 1; i >= 0; i-- {
