@@ -44,6 +44,6 @@ Database URL — points to our PostgreSQL service.
 */}}
 {{- define "proposal-checker.databaseUrl" -}}
 {{- if .Values.postgresql.enabled -}}
-postgres://{{ .Values.postgresql.username }}:$(DATABASE_PASSWORD)@{{ include "proposal-checker.fullname" . }}-postgresql:5432/{{ .Values.postgresql.database }}
+postgres://{{ .Values.postgresql.username }}@{{ include "proposal-checker.fullname" . }}-postgresql:5432/{{ .Values.postgresql.database }}
 {{- end -}}
 {{- end }}

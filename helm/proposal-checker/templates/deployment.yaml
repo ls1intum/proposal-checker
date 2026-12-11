@@ -57,9 +57,9 @@ spec:
             - name: {{ $key }}
               value: {{ $value | quote }}
             {{- end }}
-            {{- /* Inject DATABASE_PASSWORD first so the DATABASE_URL template can reference it */}}
+            {{- /* The password goes in PGPASSWORD (read by pgx), not into the URL, so any characters work */}}
             {{- if .Values.postgresql.enabled }}
-            - name: DATABASE_PASSWORD
+            - name: PGPASSWORD
               valueFrom:
                 secretKeyRef:
                   name: {{ include "proposal-checker.fullname" . }}-postgresql
