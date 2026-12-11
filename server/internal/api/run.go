@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -137,9 +138,14 @@ func (s *Server) startRun(spec runSpec) {
 			wctx, wcancel := context.WithTimeout(bg, 30*time.Second)
 			defer wcancel()
 			if err := s.DB.CompleteReview(wctx, spec.ID, fb, spec.Meta, retry); err != nil {
-				slog.Error("DB complete failed", "review", spec.ID, "error", err)
+				msg := "The review could not be saved. Please retry it."
+				if errors.Is(err, db.ErrNotCurrent) {
+					msg = "The review was changed or deleted while it ran. Its result was not saved."
+				} else {
+					slog.Error("DB complete failed", "review", spec.ID, "error", err)
+				}
 				metrics.ReviewsFinished.WithLabelValues("error").Inc()
-				s.Sessions.Publish(spec.ID, "error", sessions.NamedEvent{Name: "error", Data: map[string]any{"error": "The review could not be saved. Please retry it."}})
+				s.Sessions.Publish(spec.ID, "error", sessions.NamedEvent{Name: "error", Data: map[string]any{"error": msg}})
 				return
 			}
 			metrics.ReviewsFinished.WithLabelValues("done").Inc()
@@ -163,7 +169,7 @@ func (s *Server) startRun(spec runSpec) {
 			metrics.ReviewsFinished.WithLabelValues("error").Inc()
 			wctx, wcancel := context.WithTimeout(bg, 30*time.Second)
 			defer wcancel()
-			if err := s.DB.FailReview(wctx, spec.ID, clean, spec.Meta, retry); err != nil {
+			if err := s.DB.FailReview(wctx, spec.ID, clean, spec.Meta, retry); err != nil && !errors.Is(err, db.ErrNotCurrent) {
 				slog.Error("DB fail failed", "review", spec.ID, "error", err)
 			}
 			s.Sessions.Publish(spec.ID, "error", sessions.NamedEvent{Name: "error", Data: map[string]any{"error": clean}})
@@ -177,6 +183,12 @@ func (s *Server) startRun(spec runSpec) {
 		defer cancel()
 		pipeline.Run(ctx, spec.PDF, opts, cb)
 	}()
+}
+
+// sessionMeta rebuilds the review fields of a run from its session.
+func sessionMeta(rs *sessions.Session) db.ReviewMeta {
+	return db.ReviewMeta{UserID: rs.UserID, UserEmail: rs.UserEmail, UserName: rs.UserName, Provider: rs.Provider, Model: strPtr(rs.Model),
+		ReviewMode: rs.Mode, FileName: strPtr(rs.FileName), SupervisorID: strPtr(rs.SupervisorID), StudentID: strPtr(rs.StudentID)}
 }
 
 // busy answers 503 when the server runs as many reviews as it can hold.
@@ -406,6 +418,10 @@ func (s *Server) postReview(c *gin.Context) {
 		if pdfPath != nil {
 			_ = s.Uploads.Delete(*pdfPath)
 		}
+		if errors.Is(err, db.ErrUserErased) {
+			jsonErr(c, 409, "The account of this review's owner or student was deleted")
+			return
+		}
 		internal(c, "Failed to save the review", err)
 		return
 	}
@@ -457,7 +473,7 @@ func (s *Server) retryReview(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
-	claimed, err := s.DB.ClaimReviewForRetry(ctx, r.ID, cfg.Model)
+	claimed, err := s.DB.ClaimReviewForRetry(ctx, r.ID, cfg.Model, r.RetryCount)
 	if err == db.ErrNotFound {
 		jsonErr(c, 409, "This review cannot be retried (it may be running or already completed)")
 		return
@@ -513,7 +529,7 @@ func (s *Server) retryReview(c *gin.Context) {
 	if pid, err := s.DB.GetPreviousVersionReviewID(ctx, r.ID); err == nil && pid != nil {
 		// Only a previous version that every reader of this review may read
 		// (versions linked across students must not leak findings).
-		if pr, err := s.DB.GetReviewByID(ctx, *pid); err == nil && pr != nil && pr.Status == "done" && hasFeedback(pr) && readersCovered(claimed, pr) {
+		if pr, err := s.DB.GetReviewByID(ctx, *pid); err == nil && pr != nil && pr.Status == "done" && hasFeedback(pr) && sameDocument(claimed, pr) {
 			prev = pr
 		}
 	}
@@ -651,7 +667,7 @@ func (s *Server) postVersion(c *gin.Context) {
 		slog.Error("createVersionedReview failed", "error", err)
 		msg := "Failed to create version"
 		switch err {
-		case db.ErrParentNotFound, db.ErrParentNotDone, db.ErrParentNotLatest:
+		case db.ErrParentNotFound, db.ErrParentNotDone, db.ErrParentNotLatest, db.ErrUserErased:
 			msg = err.Error()
 		}
 		s.Sessions.Cancel(id, msg)
@@ -688,14 +704,12 @@ func (s *Server) cancelReview(c *gin.Context) {
 		return
 	}
 	s.Sessions.Abort(id)
-	model := rs.Model
-	meta := db.ReviewMeta{UserID: rs.UserID, UserEmail: rs.UserEmail, UserName: rs.UserName, Provider: rs.Provider, Model: strPtr(model),
-		ReviewMode: rs.Mode, FileName: strPtr(rs.FileName), SupervisorID: strPtr(rs.SupervisorID), StudentID: strPtr(rs.StudentID)}
+	meta := sessionMeta(rs)
 	fctx, fcancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), 15*time.Second)
 	defer fcancel()
 	err := s.DB.FailReview(fctx, id, "Cancelled by user", meta, rs.RetryCount)
 	s.Sessions.Publish(id, "error", sessions.NamedEvent{Name: "error", Data: map[string]any{"error": "Cancelled by user"}})
-	if err != nil {
+	if err != nil && !errors.Is(err, db.ErrNotCurrent) {
 		internal(c, "The review was stopped, but its status could not be saved", err)
 		return
 	}

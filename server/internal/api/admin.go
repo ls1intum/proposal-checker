@@ -1,7 +1,9 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -15,6 +17,7 @@ import (
 	"github.com/ls1intum/proposal-checker/server/internal/db"
 	"github.com/ls1intum/proposal-checker/server/internal/export"
 	"github.com/ls1intum/proposal-checker/server/internal/llm"
+	"github.com/ls1intum/proposal-checker/server/internal/sessions"
 )
 
 // --- account ---
@@ -46,17 +49,32 @@ func (s *Server) deleteAccount(c *gin.Context) {
 	}
 	audit(s, "00000000-0000-0000-0000-000000000000", sess, "account.erased", map[string]any{"userName": sess.User.Name})
 	// Stop this user's running reviews first, so a late result cannot write
-	// them back, and drop their in-memory streams (they replay the results).
+	// them back. Their in-memory streams (which replay results) go once the
+	// erasure succeeded.
+	var affected, stopped []*sessions.Session
 	for _, rs := range s.Sessions.All() {
 		if rs.UserID == sess.User.ID || rs.StudentID == sess.User.ID {
-			s.Sessions.Cancel(rs.ID, "Account deleted")
-			s.Sessions.Remove(rs.ID)
+			affected = append(affected, rs)
+			if s.Sessions.Cancel(rs.ID, "Account deleted") {
+				stopped = append(stopped, rs)
+			}
 		}
 	}
 	res, err := s.DB.EraseAllUserData(ctx, sess.User.ID)
 	if err != nil {
+		// The reviews stay: store the stopped runs as failed, so they can be retried.
+		fctx, fcancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		defer fcancel()
+		for _, rs := range stopped {
+			if ferr := s.DB.FailReview(fctx, rs.ID, "Stopped for an account deletion that failed. Please retry.", sessionMeta(rs), rs.RetryCount); ferr != nil && !errors.Is(ferr, db.ErrNotCurrent) {
+				slog.Error("failed to store a stopped review", "review", rs.ID, "error", ferr)
+			}
+		}
 		internal(c, "Failed to erase account", err)
 		return
+	}
+	for _, rs := range affected {
+		s.Sessions.Remove(rs.ID)
 	}
 	_ = s.Auth.EndAllSessions(ctx, sess.User.ID)
 	deleted, failed := 0, 0

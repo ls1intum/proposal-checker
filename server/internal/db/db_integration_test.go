@@ -78,8 +78,8 @@ func TestTerminalWriteGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A result of another attempt (retry_count 1) must not finish attempt 0.
-	if err := d.CompleteReview(ctx, id, map[string]any{"findings": []any{}}, meta("u1"), 1); err != nil {
-		t.Fatal(err)
+	if err := d.CompleteReview(ctx, id, map[string]any{"findings": []any{}}, meta("u1"), 1); !errors.Is(err, ErrNotCurrent) {
+		t.Fatalf("stale write: got %v, want ErrNotCurrent", err)
 	}
 	if s := status(t, d, id); s != "running" {
 		t.Fatalf("status after stale write = %s, want running", s)
@@ -91,8 +91,8 @@ func TestTerminalWriteGuard(t *testing.T) {
 		t.Fatalf("status = %s, want done", s)
 	}
 	// A late failure (for example a cancelled run) must not overwrite the result.
-	if err := d.FailReview(ctx, id, "late", meta("u1"), 0); err != nil {
-		t.Fatal(err)
+	if err := d.FailReview(ctx, id, "late", meta("u1"), 0); !errors.Is(err, ErrNotCurrent) {
+		t.Fatalf("late failure: got %v, want ErrNotCurrent", err)
 	}
 	if s := status(t, d, id); s != "done" {
 		t.Fatalf("status after late failure = %s, want done", s)
@@ -246,14 +246,48 @@ func TestTerminalWriteDoesNotRecreateDeletedReview(t *testing.T) {
 	if _, err := d.Pool.Exec(ctx, `DELETE FROM reviews WHERE id = $1`, id); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.CompleteReview(ctx, id, map[string]any{"findings": []any{}}, m, 0); err != nil {
-		t.Fatal(err)
+	if err := d.CompleteReview(ctx, id, map[string]any{"findings": []any{}}, m, 0); !errors.Is(err, ErrNotCurrent) {
+		t.Fatalf("got %v, want ErrNotCurrent", err)
 	}
-	if err := d.FailReview(ctx, id, "late", m, 0); err != nil {
-		t.Fatal(err)
+	if err := d.FailReview(ctx, id, "late", m, 0); !errors.Is(err, ErrNotCurrent) {
+		t.Fatalf("got %v, want ErrNotCurrent", err)
 	}
 	var n int
 	if err := d.Pool.QueryRow(ctx, `SELECT count(*) FROM reviews WHERE id = $1`, id).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("deleted review written back: count %d, err %v", n, err)
+	}
+}
+
+// Review creation waits for a running erasure of the assigned student and is
+// refused afterwards, so the new row cannot escape the erasure.
+func TestInsertWaitsForErasure(t *testing.T) {
+	d := testDB(t)
+	ctx := context.Background()
+	student, supervisor := "stud-"+uuid.NewString()[:8], "sup-"+uuid.NewString()[:8]
+	tx, err := d.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	MarkErased(student)    // EraseAllUserData marks before its transaction locks
+	if err := lockPeople(ctx, tx, student); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		m := meta(supervisor)
+		m.StudentID, m.SupervisorID = &student, &supervisor
+		done <- d.InsertReview(ctx, uuid.NewString(), m, nil, nil, nil)
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("insert did not wait for the erasure: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; !errors.Is(err, ErrUserErased) {
+		t.Fatalf("insert after erasure: got %v, want ErrUserErased", err)
 	}
 }

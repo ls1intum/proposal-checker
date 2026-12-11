@@ -127,14 +127,21 @@ var (
 
 // CreateVersionedReview inserts a new running review as the next version of the parent's group.
 func (d *DB) CreateVersionedReview(ctx context.Context, parentID, id string, m ReviewMeta, pdfPath *string, selectedGroups []string, contentHash *string) (int, string, error) {
-	if IsErased(m.UserID) {
-		return 0, "", ErrUserErased
-	}
 	tx, err := d.Pool.Begin(ctx)
 	if err != nil {
 		return 0, "", err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
+	student := ""
+	if m.StudentID != nil {
+		student = *m.StudentID
+	}
+	if err := lockPeople(ctx, tx, m.UserID, student); err != nil {
+		return 0, "", err
+	}
+	if peopleErased(m) {
+		return 0, "", ErrUserErased
+	}
 
 	var status string
 	err = tx.QueryRow(ctx, "SELECT status FROM reviews WHERE id = $1 FOR UPDATE", parentID).Scan(&status)

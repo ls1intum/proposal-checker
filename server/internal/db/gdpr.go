@@ -160,6 +160,11 @@ func (d *DB) eraseTx(ctx context.Context, userID string) (*EraseResult, error) {
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
+	// Wait for reviews being created for this person; later ones see the
+	// erasure (see InsertReview).
+	if err := lockPeople(ctx, tx, userID); err != nil {
+		return nil, err
+	}
 	rows, err := tx.Query(ctx, `SELECT id::text, pdf_path FROM reviews WHERE student_id = $1 OR (user_id = $1 AND (student_id IS NULL OR student_id = $1))`, userID)
 	if err != nil {
 		return nil, err

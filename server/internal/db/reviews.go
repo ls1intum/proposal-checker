@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -114,11 +115,38 @@ type ReviewMeta struct {
 	SupervisorID, StudentID               *string
 }
 
-// InsertReview stores a new running review.
-func (d *DB) InsertReview(ctx context.Context, id string, m ReviewMeta, pdfPath *string, selectedGroups []string, contentHash *string) error {
-	if IsErased(m.UserID) {
-		return nil
+// lockPeople takes transaction-scoped advisory locks for the given user IDs,
+// in a fixed order. Review creation and account erasure take them, so they run
+// one after the other for the same person.
+func lockPeople(ctx context.Context, tx pgx.Tx, ids ...string) error {
+	seen := map[string]bool{}
+	var list []string
+	for _, id := range ids {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			list = append(list, id)
+		}
 	}
+	sort.Strings(list)
+	for _, id := range list {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 7316))`, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// peopleErased reports, after lockPeople, whether the uploader or the assigned
+// student was erased. EraseAllUserData marks the user before its transaction
+// takes the lock, so with the lock held this check sees every erasure that
+// could miss the new row (one replica; the mark lives in memory).
+func peopleErased(m ReviewMeta) bool {
+	return IsErased(m.UserID) || (m.StudentID != nil && IsErased(*m.StudentID))
+}
+
+// InsertReview stores a new running review. It returns ErrUserErased when the
+// uploader or the assigned student was erased (an erasure that ran meanwhile).
+func (d *DB) InsertReview(ctx context.Context, id string, m ReviewMeta, pdfPath *string, selectedGroups []string, contentHash *string) error {
 	var groups any
 	if selectedGroups != nil {
 		b, _ := json.Marshal(selectedGroups)
@@ -128,10 +156,27 @@ func (d *DB) InsertReview(ctx context.Context, id string, m ReviewMeta, pdfPath 
 	if mode == "" {
 		mode = "proposal"
 	}
-	_, err := d.Pool.Exec(ctx, `INSERT INTO reviews (id, user_id, user_email, user_name, provider, model, review_mode, file_name, pdf_path, selected_groups, supervisor_id, student_id, content_hash)
+	tx, err := d.Pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	student := ""
+	if m.StudentID != nil {
+		student = *m.StudentID
+	}
+	if err := lockPeople(ctx, tx, m.UserID, student); err != nil {
+		return err
+	}
+	if peopleErased(m) {
+		return ErrUserErased
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO reviews (id, user_id, user_email, user_name, provider, model, review_mode, file_name, pdf_path, selected_groups, supervisor_id, student_id, content_hash)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) ON CONFLICT (id) DO NOTHING`,
-		id, m.UserID, m.UserEmail, m.UserName, m.Provider, m.Model, mode, m.FileName, pdfPath, groups, m.SupervisorID, m.StudentID, contentHash)
-	return err
+		id, m.UserID, m.UserEmail, m.UserName, m.Provider, m.Model, mode, m.FileName, pdfPath, groups, m.SupervisorID, m.StudentID, contentHash); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // finishReview writes a terminal state. It only updates the existing row, and
@@ -141,7 +186,7 @@ func (d *DB) InsertReview(ctx context.Context, id string, m ReviewMeta, pdfPath 
 // written back.
 func (d *DB) finishReview(ctx context.Context, id, status string, feedback any, errMsg *string, m ReviewMeta, retryCount int) error {
 	if IsErased(m.UserID) || (m.StudentID != nil && IsErased(*m.StudentID)) {
-		return nil
+		return ErrNotCurrent
 	}
 	var fb any
 	if feedback != nil {
@@ -164,9 +209,14 @@ func (d *DB) finishReview(ctx context.Context, id, status string, feedback any, 
 	}
 	if tag.RowsAffected() == 0 {
 		slog.Warn("terminal review write skipped: attempt no longer current", "review_id", id, "status", status, "retry_count", retryCount)
+		return ErrNotCurrent
 	}
 	return nil
 }
+
+// ErrNotCurrent means a terminal write changed nothing: the review was deleted,
+// or another attempt or a cancel already ended it.
+var ErrNotCurrent = errors.New("review attempt is no longer current")
 
 // CompleteReview stores the feedback of a finished attempt.
 func (d *DB) CompleteReview(ctx context.Context, id string, feedback any, m ReviewMeta, retryCount int) error {
