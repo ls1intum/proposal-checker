@@ -22,6 +22,15 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   get 503 and are not started.
 - Sharing answers 409 when a link with weaker settings (no password, later expiry) already exists.
 - Logs contain no model output or provider messages, only error kinds and codes.
+- Retry: one at a time per review (a second request gets 409). A review interrupted by a restart can be retried
+  at once; the review response has a new field `interrupted`. `canRetry` is true only for the uploader or an
+  admin, also in the live error view.
+- Versions: a comparison uses only an earlier review of the same person that every reader of the newer one may
+  read. Linking reviews of different students gets 409. The version list leaves out reviews the caller cannot
+  read.
+- Account deletion stops the user's running reviews. A review created for a person while that person's account
+  is being deleted gets 409.
+- Sharing also answers 409 when an existing link does not accept the requested password.
 
 ### Added
 
