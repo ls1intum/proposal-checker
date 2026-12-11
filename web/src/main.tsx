@@ -1,7 +1,7 @@
-import { StrictMode, Suspense, lazy, useEffect } from "react";
+import { Fragment, StrictMode, Suspense, lazy, useEffect } from "react";
 import type { ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router";
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useParams } from "react-router";
 import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
 import "./globals.css";
@@ -31,6 +31,15 @@ function RequireAuth({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
+/**
+ * Remount a page when its URL parameter changes (/review/a -> /review/b), like
+ * the former Next.js pages did. Otherwise the page keeps the old review's state.
+ */
+function KeyedByParams({ children }: { children: ReactNode }) {
+  const params = useParams();
+  return <Fragment key={JSON.stringify(params)}>{children}</Fragment>;
+}
+
 function Title() {
   const location = useLocation();
   useEffect(() => {
@@ -53,10 +62,10 @@ createRoot(document.getElementById("root")!).render(
                 <Route path="/" element={<Home />} />
                 <Route path="/guidelines" element={<Guidelines />} />
                 <Route path="/privacy" element={<Privacy />} />
-                <Route path="/review/:id" element={<RequireAuth><Review /></RequireAuth>} />
+                <Route path="/review/:id" element={<RequireAuth><KeyedByParams><Review /></KeyedByParams></RequireAuth>} />
                 <Route path="/reviews" element={<RequireAuth><Reviews /></RequireAuth>} />
                 <Route path="/reviews/compare" element={<RequireAuth><Compare /></RequireAuth>} />
-                <Route path="/shared/:token" element={<RequireAuth><Shared /></RequireAuth>} />
+                <Route path="/shared/:token" element={<RequireAuth><KeyedByParams><Shared /></KeyedByParams></RequireAuth>} />
                 <Route path="/admin" element={<RequireAuth><Admin /></RequireAuth>} />
                 <Route path="/supervisor" element={<RequireAuth><Supervisor /></RequireAuth>} />
                 <Route path="*" element={<Navigate to="/" replace />} />
