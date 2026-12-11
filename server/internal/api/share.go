@@ -67,14 +67,16 @@ func (s *Server) postShare(c *gin.Context) {
 		}
 		hash = &h
 	}
-	token, exp, hasPw, existed, err := s.DB.ShareReview(c.Request.Context(), r.ID, expiresAt, hash)
+	token, exp, storedHash, existed, err := s.DB.ShareReview(c.Request.Context(), r.ID, expiresAt, hash)
 	if err != nil {
 		internal(c, "Failed to share review", err)
 		return
 	}
+	hasPw := storedHash != nil
 	// An existing link (created meanwhile, e.g. in another tab) is returned
-	// only when it is at least as restricted as requested.
-	if existed && ((hash != nil && !hasPw) || (expiresAt != nil && (exp == nil || time.Time(*exp).After(expiresAt.Add(time.Minute))))) {
+	// only when it accepts the requested password and expires no later.
+	wrongPassword := password != "" && (storedHash == nil || !sharepw.Verify(password, *storedHash))
+	if existed && (wrongPassword || (expiresAt != nil && (exp == nil || time.Time(*exp).After(expiresAt.Add(time.Minute))))) {
 		jsonErr(c, 409, "A share link with other settings already exists. Revoke it first.")
 		return
 	}
