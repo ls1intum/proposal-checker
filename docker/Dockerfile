@@ -22,6 +22,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}"
 # 3. Runtime: Debian slim with Poppler (pdftotext, pdftoppm, pdfinfo)
 FROM debian:trixie-slim
 RUN apt-get update \
+    && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends poppler-utils ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --system --gid 1001 app \
