@@ -218,9 +218,8 @@ requirements:
     section: 7
     level: MUST
     check: Repository in an AET GitHub organization, CODEOWNERS or equivalent, branch protection on public repositories
-    status: open
-    evidence: "Repository in the ls1intum organization; .github/CODEOWNERS"
-    note: "Branch protection for main follows once the CI checks of the first pull request exist."
+    status: met
+    evidence: "Repository in the ls1intum organization; .github/CODEOWNERS; branch protection on main since 2026-12-12: required checks Server (Go), Web client and Docker image, no force pushes, no deletion"
   ci-tests:
     section: 7
     level: MUST
