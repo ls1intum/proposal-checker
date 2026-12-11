@@ -15,6 +15,9 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   existing databases are taken over unchanged.
 - Container image: `ghcr.io/ls1intum/proposal-checker`, runs as a non-root user with a read-only root file
   system in the Helm chart.
+- Improvement, revision summary and conflict data are returned only to users who may read the review, and a
+  comparison only uses earlier versions of the same document owner and student.
+- Logout through a link on another site is refused.
 
 ### Added
 
@@ -27,6 +30,8 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 ### Removed
 
 - Features that were never used in production (no stored data): notifications, pinned reviews, tags,
-  comment reactions, bulk actions, deadlines, schedules, peer pairing, prompt snippets, custom prompts,
-  finding approvals, severity overrides, SLAs, readiness checklist and the related admin dashboards.
-  Their database tables stay untouched.
+  comment reactions, deadlines, schedules, peer pairing, prompt snippets, custom prompts, finding patterns,
+  finding approvals, severity overrides, SLAs, token usage, review relationships, readiness checklist and
+  the related admin dashboards. Their database tables stay untouched.
+- Bulk actions (no entry in the audit log) and the workload and student-trends admin endpoints (no page in
+  the web client used them).

@@ -28,7 +28,7 @@ Share links store a random token and, if set, a PBKDF2 hash of the share passwor
 |---|---|---|---|
 | AET Keycloak (OIDC) | Login flow; returns ID, name, email, roles | Sign-in | Operated by AET |
 | Logos LLM gateway (AET) | Document text and page images, check instructions | Create the review | Operated by AET. Self-hosted open-weight models; the "cloud" models are proxied by Logos to Azure OpenAI |
-| Morpheus (TUM) | Document text, check instructions | Optional open-weight model | Off by default; an admin can enable it per role |
+| Morpheus (TUM) | Document text and page images, check instructions | Optional open-weight model | Off by default; an admin can enable it per role |
 
 No other external service receives data. The web client loads no third-party scripts or fonts.
 
