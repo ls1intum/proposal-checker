@@ -163,3 +163,21 @@ func (d *DB) GetAllUsers(ctx context.Context) ([]UserRow, error) {
 	}
 	return rowsTo(rows, func(r pgx.Rows) (UserRow, error) { return scanUser(r) })
 }
+
+// SearchUsers finds users by name or email (max 20).
+func (d *DB) SearchUsers(ctx context.Context, query, role string, roles []string) ([]UserRow, error) {
+	params := []any{"%" + query + "%"}
+	filter := ""
+	if len(roles) > 0 {
+		filter = "AND role = ANY($2::text[])"
+		params = append(params, roles)
+	} else if role != "" {
+		filter = "AND role = $2"
+		params = append(params, role)
+	}
+	rows, err := d.Pool.Query(ctx, `SELECT `+userCols+` FROM users WHERE (name ILIKE $1 OR email ILIKE $1) `+filter+` ORDER BY name, email LIMIT 20`, params...)
+	if err != nil {
+		return nil, err
+	}
+	return rowsTo(rows, func(r pgx.Rows) (UserRow, error) { return scanUser(r) })
+}
