@@ -423,6 +423,12 @@ func nilIfEmpty(s string) any {
 // (GET /api/auth/federated-signout).
 func (s *Service) FederatedSignOut(c *gin.Context) {
 	origin := s.baseURL(c.Request)
+	// A link on another site must not end the user's sessions (logout CSRF).
+	// Browsers send Sec-Fetch-Site; clients that do not send it are allowed.
+	if site := c.GetHeader("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
+		c.Redirect(http.StatusFound, origin)
+		return
+	}
 	redirect := origin
 	var idToken string
 	if sess, _ := s.Lookup(c); sess != nil {
