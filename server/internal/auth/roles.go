@@ -57,11 +57,11 @@ func RoleMapping(raw map[string]string) map[string]string {
 
 // accessClaims is the part of a Keycloak access token used for roles.
 type accessClaims struct {
-	Azp            string                         `json:"azp"`
-	Sub            string                         `json:"sub"`
-	RealmAccess    struct{ Roles []string }       `json:"realm_access"`
+	Azp            string                              `json:"azp"`
+	Sub            string                              `json:"sub"`
+	RealmAccess    struct{ Roles []string }            `json:"realm_access"`
 	ResourceAccess map[string]struct{ Roles []string } `json:"resource_access"`
-	Groups         []string                       `json:"groups"`
+	Groups         []string                            `json:"groups"`
 }
 
 // extractRole returns the highest-priority app role found in the client

@@ -31,4 +31,3 @@ func (s *Service) DevLogin(c *gin.Context) {
 	}
 	c.Redirect(http.StatusFound, safeReturn(c.Query("callbackUrl")))
 }
-

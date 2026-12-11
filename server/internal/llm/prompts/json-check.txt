@@ -1,0 +1,31 @@
+
+
+IMPORTANT: You MUST respond with ONLY a valid JSON object (no markdown fences, no extra text, no thinking tags). The JSON must match this exact schema:
+{
+  "findings": [
+    {
+      "severity": "critical|major|minor|suggestion",
+      "category": "formatting|structure|citation|methodology|writing|figures|logic|completeness|other",
+      "title": "string",
+      "description": "string",
+      "locations": [
+        {
+          "page": "number | null",
+          "section": "string | null",
+          "quote": "string"
+        }
+      ],
+      "previouslyFlagged": "boolean (optional)",
+      "matchedPreviousFindingIndices": [
+        "number"
+      ]
+    }
+  ],
+  "resolvedPreviousFindings": [
+    {
+      "previousFindingIndex": "number",
+      "title": "string (optional)",
+      "reasoning": "string (optional)"
+    }
+  ]
+}
