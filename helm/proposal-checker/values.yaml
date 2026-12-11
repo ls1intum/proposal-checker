@@ -55,7 +55,7 @@ secrets:
 # -- Persistent volume for uploaded PDFs
 persistence:
   enabled: true
-  storageClass: rbg-rbd
+  storageClass: longhorn
   size: 5Gi
   accessModes:
     - ReadWriteOnce
@@ -72,13 +72,14 @@ metrics:
 
 ingress:
   enabled: true
-  className: nginx
+  # -- ITG-provided Traefik (section 5 of the AET guidelines)
+  className: traefik-internal
   annotations: {}
   # -- Set to a cert-manager ClusterIssuer name to auto-provision TLS certs.
   # Common values: "letsencrypt-prod", "letsencrypt-staging".
   # Leave empty to manage the TLS secret manually.
   certManager:
-    clusterIssuer: letsencrypt-production
+    clusterIssuer: internal-acme
   host: proposal.aet.cit.tum.de
   tls:
     enabled: true
@@ -108,12 +109,13 @@ probes:
 
 # -- PostgreSQL
 postgresql:
-  enabled: true
+  # -- Bundled single-pod database. Production uses an external database (secrets.DATABASE_URL).
+  enabled: false
   image: postgres:18-alpine
   database: proposal_checker
   username: proposal_checker
   # -- Set in values-secrets.yaml
   password: ""
   storage:
-    storageClass: rbg-rbd
+    storageClass: longhorn
     size: 100Gi
