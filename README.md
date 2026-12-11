@@ -1,88 +1,56 @@
 # Proposal Checker
 
-AI-powered thesis proposal reviewer for computer science students. Upload a PDF proposal and get structured, actionable feedback based on specific academic guidelines — covering structure, writing quality, bibliography, figures, objectives, schedule, and AI transparency.
-
-> **Note:** This is an MVP / proof-of-concept.
+AI-assisted review of thesis proposals and theses for computer science students. Upload a PDF and get
+structured, actionable feedback based on the chair's writing guidelines: structure, problem and objectives,
+bibliography, figures, writing style, formatting, AI transparency and schedule (theses also: related work,
+methodology, evaluation).
 
 ## How It Works
 
-1. Upload a PDF thesis proposal
-2. The system extracts text and renders page images
-3. Seven independent LLM checks run in parallel, each evaluating a different aspect of the proposal
-4. An eighth LLM call merges, deduplicates, and ranks all findings
-5. Results stream back in real-time via SSE with live progress indicators
+1. Upload a PDF proposal or thesis.
+2. The server extracts the text per page and renders page images.
+3. One LLM check per check group runs in parallel (9 for proposals, 11 for theses).
+4. A final LLM call merges, deduplicates and ranks the findings; for a new version it also compares them with
+   the previous one.
+5. Progress streams to the browser in real time (Server-Sent Events).
 
-The seven check groups: **Structure & Completeness**, **Problem & Motivation & Objectives**, **Bibliography & Citations**, **Figures & Diagrams**, **Scientific Writing Quality**, **AI Transparency Statement**, **Schedule Quality**.
+## Documentation
 
-## Setup
+- [User guide](docs/user-guide.md)
+- [Administrator guide](docs/admin-guide.md): deployment, configuration, secrets, public endpoints, monitoring, rollback
+- [Maintainer guide](docs/maintainer-guide.md): architecture, component diagram, development, tests, releases
+- [Personal data inventory](docs/pii-inventory.md)
+- [AGENTS.md](AGENTS.md): rules for coding agents
+- [Security policy](SECURITY.md), [Changelog](CHANGELOG.md), [AET compliance record](COMPLIANCE.yaml)
 
-### Prerequisites
+## Quick Start (local)
 
-- Node.js 22+
-- An API key for at least one LLM provider (cloud: Logos gateway or Azure OpenAI; Logos or Morpheus for open-weight models)
-
-### Install and Run
+Needs Docker, or Go, Node.js 24 and Poppler for development (see the maintainer guide).
 
 ```bash
-npm install
-cp .env.example .env.local  # then fill in your API keys
-npm run dev
+cp .env.example .env.local   # fill in AUTH_SECRET, Keycloak, POSTGRES_PASSWORD and one LLM provider
+docker compose --env-file .env.local -f docker/docker-compose.yml up --build
 ```
 
 Open [http://localhost:3000](http://localhost:3000).
 
-### Environment Variables
+## LLM Providers
 
-Create a `.env.local` file with the provider(s) you want to use:
+Admins choose per role which providers are enabled (Admin → Role configuration).
 
-There are three providers. Admins choose per role which ones are enabled (Admin → role configuration).
-
-**Cloud (OpenAI models via the Responses API):** an OpenAI-compatible gateway such as Logos, or an Azure OpenAI resource endpoint (`https://<resource>.openai.azure.com/`; `api-version` and the `api-key` header are added automatically).
-```
-CLOUD_LLM_BASE_URL=https://logos.aet.cit.tum.de/v1
-CLOUD_LLM_API_KEY=your-key
-CLOUD_LLM_INSTRUCTOR_MODEL=gpt-6.1-sol
-CLOUD_LLM_STUDENT_MODEL=gpt-6-luna
-CLOUD_LLM_API_VERSION=preview   # Azure hosts only
-```
-
-Admins and PhD researchers can select either the instructor (Sol) or student (Luna) model; students can select Luna. Sol uses `high` reasoning effort, while Luna uses `max`.
-
-**Logos (self-hosted open-weight model, OpenAI-compatible):**
-```
-LOGOS_LLM_API_KEY=your-key
-LOGOS_LLM_BASE_URL=https://logos.aet.cit.tum.de/v1
-LOGOS_LLM_MODEL=Qwen/Qwen3.8-27B
-```
-
-**Morpheus (self-hosted open-weight model, Open WebUI API; off by default, enable per role in the admin role configuration):**
-```
-MORPHEUS_LLM_API_KEY=your-key
-MORPHEUS_LLM_BASE_URL=https://morpheus.cit.tum.de/api/v1
-MORPHEUS_LLM_MODEL=cyankiwi/Qwen3.8-Flash-Next-AWQ-INT4
-```
-
-**Optional limits:**
-```
-MAX_PDF_SIZE_MB=10
-MAX_PDF_PAGES=20
-```
-
-At least one provider must be configured. The `/api/config` endpoint exposes which providers are available (based on which API keys are set) so the UI can show the correct options.
-
-### Docker
-
-```bash
-docker compose -f docker/docker-compose.yml up --build
-```
-
-Reads env vars from `.env.local`. Requires Node 22 for `ArrayBuffer.transferToFixedLength` support.
+- **Cloud** (OpenAI models via the Responses API): an OpenAI-compatible gateway such as Logos, or an Azure
+  OpenAI endpoint (`api-version` and the `api-key` header are added automatically). Admins and PhD researchers
+  can choose the instructor or the student model; students get the student model.
+- **Logos**: self-hosted open-weight model, OpenAI-compatible.
+- **Morpheus**: self-hosted open-weight model (Open WebUI API), off by default.
 
 ## Tech Stack
 
-- **Next.js 16** (App Router, standalone output) with React 19
-- **LangChain** (`@langchain/openai`) for LLM interaction with streaming
-- **unpdf** for PDF text extraction, **@napi-rs/canvas** for PDF page rendering
-- **Zod** for structured output validation
-- **Tailwind CSS v4** + **shadcn/ui** components
-- **js-tiktoken** for client-side token counting
+- **Server**: Go, Gin, pgx, goose migrations, go-oidc, Prometheus client; Poppler for PDFs
+- **Web client**: React 19, Vite, React Router, Tailwind CSS 4, shadcn/ui
+- **Database**: PostgreSQL
+- **Deployment**: container image on GHCR, Helm chart for Kubernetes
+
+## License
+
+[MIT](LICENSE)
