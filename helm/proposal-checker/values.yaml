@@ -1,10 +1,11 @@
-# -- Number of replicas (keep 1 — sessions are in-memory)
+# -- Number of replicas (keep 1: live review progress is held in memory)
 replicaCount: 1
 
 image:
-  repository: ghcr.io/bassner/proposal-checker
-  pullPolicy: Always
-  # -- Overrides the image tag (default: chart appVersion)
+  repository: ghcr.io/ls1intum/proposal-checker
+  pullPolicy: IfNotPresent
+  # -- Overrides the image tag (default: chart appVersion). Use a release tag
+  # such as "1.0.0"; "main" follows the main branch and needs pullPolicy Always.
   tag: ""
 
 # -- Pull secret for private GHCR. Create once with:
@@ -25,9 +26,10 @@ env:
   MAX_PDF_PAGES_THESIS: "100"
   AUTH_KEYCLOAK_ID: "proposal-checker"
   AUTH_KEYCLOAK_ISSUER: "https://keycloak.aet.cit.tum.de/realms/tum"
-  AUTH_TRUST_HOST: "true"
   AUTH_URL: "https://proposal.aet.cit.tum.de"
   UPLOAD_DIR: "/data/uploads"
+  # -- Reviews and their PDFs are deleted this many days after their last change
+  RETENTION_DAYS: "365"
 
 # -- Sensitive environment variables (stored in a Kubernetes Secret)
 # Set these via --set or a secrets values file — don't commit real values!
@@ -45,6 +47,10 @@ secrets:
   MORPHEUS_LLM_MODEL: "cyankiwi/Qwen3.8-Flash-Next-AWQ-INT4"
   AUTH_SECRET: ""
   AUTH_KEYCLOAK_SECRET: ""
+  # -- Bearer token for the metrics port. Empty disables the metrics listener.
+  METRICS_TOKEN: ""
+  # -- Set when postgresql.enabled is false (external database)
+  DATABASE_URL: ""
 
 # -- Persistent volume for uploaded PDFs
 persistence:
@@ -58,6 +64,11 @@ service:
   type: ClusterIP
   port: 80
   targetPort: 3000
+
+# -- Prometheus metrics on a separate port. It is not part of the ingress;
+# scrapers inside the cluster send "Authorization: Bearer <METRICS_TOKEN>".
+metrics:
+  port: 9090
 
 ingress:
   enabled: true
@@ -77,12 +88,12 @@ ingress:
 resources:
   requests:
     cpu: 250m
-    memory: 512Mi
+    memory: 256Mi
   limits:
     cpu: "2"
-    memory: 2Gi
+    memory: 1Gi
 
-# -- Liveness and readiness probes hitting /api/health
+# -- Liveness checks the process (/api/health); readiness also checks the database (/api/ready)
 probes:
   liveness:
     path: /api/health
@@ -90,7 +101,7 @@ probes:
     periodSeconds: 30
     timeoutSeconds: 5
   readiness:
-    path: /api/health
+    path: /api/ready
     initialDelaySeconds: 5
     periodSeconds: 10
     timeoutSeconds: 5
