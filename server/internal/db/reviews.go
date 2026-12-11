@@ -308,34 +308,35 @@ func (d *DB) GetReviewCount(ctx context.Context, userID, search string) (int, er
 	return n, err
 }
 
-// ShareReview creates (or returns the existing) share token. hasPassword is the
-// stored state, which can differ from the request when a link already existed.
-func (d *DB) ShareReview(ctx context.Context, id string, expiresAt *time.Time, passwordHash *string) (string, *ISOTime, bool, error) {
+// ShareReview creates (or returns the existing) share token. hasPassword and
+// the expiry are the stored state; existed reports that a link already existed,
+// so the request's settings were not applied.
+func (d *DB) ShareReview(ctx context.Context, id string, expiresAt *time.Time, passwordHash *string) (token string, exp *ISOTime, hasPassword, existed bool, err error) {
 	for attempt := 0; attempt < 3; attempt++ {
 		b := make([]byte, 8)
 		_, _ = rand.Read(b)
-		token := hex.EncodeToString(b) // 16 hex chars, same format as before
+		newToken := hex.EncodeToString(b) // 16 hex chars, same format as before
 		var tok string
-		var exp *time.Time
+		var stored *time.Time
 		var hasPw bool
 		err := d.Pool.QueryRow(ctx, `UPDATE reviews SET share_token = COALESCE(share_token, $2),
 			share_expires_at = CASE WHEN share_token IS NULL THEN $3 ELSE share_expires_at END,
 			share_password_hash = CASE WHEN share_token IS NULL THEN $4 ELSE share_password_hash END,
 			updated_at = CASE WHEN share_token IS NULL THEN NOW() ELSE updated_at END
-			WHERE id = $1 RETURNING share_token, share_expires_at, share_password_hash IS NOT NULL`, id, token, expiresAt, passwordHash).Scan(&tok, &exp, &hasPw)
+			WHERE id = $1 RETURNING share_token, share_expires_at, share_password_hash IS NOT NULL`, id, newToken, expiresAt, passwordHash).Scan(&tok, &stored, &hasPw)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return "", nil, false, ErrNotFound
+			return "", nil, false, false, ErrNotFound
 		}
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" && attempt < 2 {
 			continue
 		}
 		if err != nil {
-			return "", nil, false, err
+			return "", nil, false, false, err
 		}
-		return tok, isoPtr(exp), hasPw, nil
+		return tok, isoPtr(stored), hasPw, tok != newToken, nil
 	}
-	return "", nil, false, errors.New("failed to generate unique share token")
+	return "", nil, false, false, errors.New("failed to generate unique share token")
 }
 
 // UnshareReview revokes the share link.
