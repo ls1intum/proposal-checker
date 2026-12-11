@@ -63,7 +63,7 @@ func Load() (*Config, error) {
 		MetricsPort:    get("METRICS_PORT", "9090"),
 		MetricsToken:   get("METRICS_TOKEN", ""),
 		WebDir:         get("WEB_DIR", "./web"),
-		DatabaseURL:    get("DATABASE_URL", ""),
+		DatabaseURL:    withSSL(get("DATABASE_URL", ""), get("DATABASE_SSL", "") == "true"),
 		AuthSecret:     get("AUTH_SECRET", ""),
 		AuthURL:        strings.TrimRight(get("AUTH_URL", ""), "/"),
 		KeycloakID:     get("AUTH_KEYCLOAK_ID", ""),
@@ -137,4 +137,17 @@ func positiveIntOr(raw string, def int) int {
 		return def
 	}
 	return n
+}
+
+// withSSL keeps the former DATABASE_SSL=true meaning (TLS with certificate and
+// host check) by adding sslmode=verify-full when the URL sets no sslmode.
+func withSSL(dbURL string, ssl bool) string {
+	if !ssl || dbURL == "" || strings.Contains(dbURL, "sslmode=") {
+		return dbURL
+	}
+	sep := "?"
+	if strings.Contains(dbURL, "?") {
+		sep = "&"
+	}
+	return dbURL + sep + "sslmode=verify-full"
 }

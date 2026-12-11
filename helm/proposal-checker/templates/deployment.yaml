@@ -73,10 +73,8 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
-            {{- if .Values.persistence.enabled }}
             - name: uploads
               mountPath: /data/uploads
-            {{- end }}
           livenessProbe:
             httpGet:
               path: {{ .Values.probes.liveness.path }}
@@ -96,8 +94,11 @@ spec:
       volumes:
         - name: tmp
           emptyDir: {}
-        {{- if .Values.persistence.enabled }}
         - name: uploads
+          {{- if .Values.persistence.enabled }}
           persistentVolumeClaim:
             claimName: {{ include "proposal-checker.fullname" . }}-uploads
-        {{- end }}
+          {{- else }}
+          # Without persistence the root file system is read-only, so uploads need their own volume.
+          emptyDir: {}
+          {{- end }}

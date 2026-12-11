@@ -60,6 +60,7 @@ Plain settings (`env` in the chart):
 | `MAX_PDF_PAGES`, `MAX_PDF_PAGES_THESIS` | `20`, `100` | Page limits per review mode |
 | `RATE_LIMIT_MAX`, `RATE_LIMIT_WINDOW_MS` | `10`, `3600000` | Reviews per user per window (admins are exempt) |
 | `PORT`, `METRICS_PORT` | `3000`, `9090` | Listen ports |
+| `DATABASE_SSL` | off | `true` adds `sslmode=verify-full` to `DATABASE_URL` when it has no `sslmode` |
 
 Secrets (`secrets` in the chart, stored in a Kubernetes Secret):
 
