@@ -254,6 +254,21 @@ func (d *DB) SoftDeleteReview(ctx context.Context, id string) (bool, error) {
 	return tag.RowsAffected() > 0, err
 }
 
+// GetReviewPeople returns owner, student and supervisor of a review, also when
+// it is soft-deleted (for access checks), or nil when there is no such row.
+func (d *DB) GetReviewPeople(ctx context.Context, id string) (*ReviewRow, error) {
+	var r ReviewRow
+	err := d.Pool.QueryRow(ctx, `SELECT user_id, student_id, supervisor_id FROM reviews WHERE id = $1`, id).Scan(&r.UserID, &r.StudentID, &r.SupervisorID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	r.ID = id
+	return &r, nil
+}
+
 // GetReviewByID returns a non-deleted review with supervisor/student names,
 // or nil when there is none (like the former getReviewById).
 func (d *DB) GetReviewByID(ctx context.Context, id string) (*ReviewRow, error) {

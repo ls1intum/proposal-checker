@@ -43,7 +43,13 @@ func (s *Server) enrichVersions(ctx context.Context, sess *sessionT, g *db.Versi
 		if err != nil {
 			return nil, err
 		}
-		if r != nil && !canAccessReview(sess, r) {
+		access := r
+		if r == nil { // soft-deleted: check who it belonged to
+			if access, err = s.DB.GetReviewPeople(ctx, v.ReviewID); err != nil {
+				return nil, err
+			}
+		}
+		if access != nil && !canAccessReview(sess, access) {
 			continue // another person's review (linked by an admin): not even its ID
 		}
 		it := versionItem{ReviewID: v.ReviewID, VersionNumber: v.VersionNumber, CreatedAt: v.CreatedAt, Status: "unknown"}

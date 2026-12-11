@@ -291,3 +291,26 @@ func TestInsertWaitsForErasure(t *testing.T) {
 		t.Fatalf("insert after erasure: got %v, want ErrUserErased", err)
 	}
 }
+
+// Access checks of soft-deleted versions need the people of the row.
+func TestGetReviewPeopleOfDeletedReview(t *testing.T) {
+	d := testDB(t)
+	ctx := context.Background()
+	id := uuid.NewString()
+	if err := d.InsertReview(ctx, id, meta("owner"), nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.SoftDeleteReview(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := d.GetReviewByID(ctx, id); err != nil || r != nil {
+		t.Fatalf("deleted review still returned: %v %v", r, err)
+	}
+	p, err := d.GetReviewPeople(ctx, id)
+	if err != nil || p == nil || p.UserID != "owner" {
+		t.Fatalf("people of deleted review: %+v %v", p, err)
+	}
+	if p, err := d.GetReviewPeople(ctx, uuid.NewString()); err != nil || p != nil {
+		t.Fatalf("unknown review: %+v %v", p, err)
+	}
+}
