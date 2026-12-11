@@ -264,9 +264,11 @@ func (d *DB) GetReviewsByUser(ctx context.Context, supervisorID string) ([]Stude
 	return out, nil
 }
 
-// GetPreviousReviewsForFile lists earlier completed reviews of the same file by the same user.
+// GetPreviousReviewsForFile lists completed reviews of the same file by the
+// same user that were created before the review excludeID, newest first.
 func (d *DB) GetPreviousReviewsForFile(ctx context.Context, userID, fileName, excludeID string) ([]*ReviewRow, error) {
 	rows, err := d.Pool.Query(ctx, `SELECT `+reviewCols+` FROM reviews r WHERE user_id = $1 AND file_name = $2 AND id != $3
+		AND created_at < (SELECT created_at FROM reviews WHERE id = $3)
 		AND status = 'done' AND feedback IS NOT NULL AND deleted_at IS NULL ORDER BY created_at DESC`, userID, fileName, excludeID)
 	if err != nil {
 		return nil, err

@@ -30,7 +30,10 @@ func assessment(fb json.RawMessage) *string {
 	return f.OverallAssessment
 }
 
-func (s *Server) enrichVersions(ctx context.Context, g *db.VersionGroup) ([]versionItem, error) {
+// enrichVersions adds file name, status and finding counts to each version the
+// caller may read. Other versions (deleted, or of another person when reviews
+// were linked across owners) keep only their number and show status "unknown".
+func (s *Server) enrichVersions(ctx context.Context, sess *sessionT, g *db.VersionGroup) ([]versionItem, error) {
 	out := []versionItem{}
 	if g == nil {
 		return out, nil
@@ -41,7 +44,7 @@ func (s *Server) enrichVersions(ctx context.Context, g *db.VersionGroup) ([]vers
 			return nil, err
 		}
 		it := versionItem{ReviewID: v.ReviewID, VersionNumber: v.VersionNumber, CreatedAt: v.CreatedAt, Status: "unknown"}
-		if r != nil {
+		if r != nil && canAccessReview(sess, r) {
 			it.CreatedAt, it.FileName, it.Status = r.CreatedAt, r.FileName, r.Status
 			if hasFeedback(r) {
 				it.FindingCount = findingsCount(r.Feedback)
@@ -84,7 +87,7 @@ func (s *Server) getVersions(c *gin.Context) {
 		writeJSON(c, 200, gin.H{"groupId": nil, "versions": []any{}})
 		return
 	}
-	items, err := s.enrichVersions(ctx, g)
+	items, err := s.enrichVersions(ctx, sess, g)
 	if err != nil {
 		internal(c, "Failed to load versions", err)
 		return
@@ -127,6 +130,12 @@ func (s *Server) postVersions(c *gin.Context) {
 		jsonErr(c, 404, "Linked review not found")
 		return
 	}
+	// Versions of one document belong to one person: comparisons copy the
+	// findings of one version into the next.
+	if !readersCovered(r, lr) && !readersCovered(lr, r) {
+		jsonErr(c, 409, "Reviews of different students cannot be linked as versions")
+		return
+	}
 	lg, err1 := s.DB.GetVersionGroup(ctx, linked)
 	cg, err2 := s.DB.GetVersionGroup(ctx, r.ID)
 	if err1 != nil || err2 != nil {
@@ -159,7 +168,7 @@ func (s *Server) postVersions(c *gin.Context) {
 		internal(c, "Failed to load versions", err)
 		return
 	}
-	items, err := s.enrichVersions(ctx, ug)
+	items, err := s.enrichVersions(ctx, sess, ug)
 	if err != nil {
 		internal(c, "Failed to load versions", err)
 		return

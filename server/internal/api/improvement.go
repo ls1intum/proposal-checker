@@ -294,16 +294,32 @@ func (s *Server) getImprovement(c *gin.Context) {
 }
 
 // sameDocumentOwner reports whether a previous review may be compared with r
-// for this caller: the caller may read it and it belongs to the same student
+// for this caller: the caller may read it, and so may everyone who can read r
 // (a supervisor's uploads for different students must not mix).
 func sameDocumentOwner(sess *sessionT, r, prev *db.ReviewRow) bool {
-	if prev == nil || !canAccessReview(sess, prev) || prev.UserID != r.UserID {
+	return prev != nil && canAccessReview(sess, prev) && readersCovered(r, prev)
+}
+
+// readersCovered reports whether every person who can read r by name (owner,
+// student, supervisor) can also read prev. Findings of prev that end up in r
+// (a version comparison) then reach no one who could not see them before.
+func readersCovered(r, prev *db.ReviewRow) bool {
+	if r == nil || prev == nil {
 		return false
 	}
-	if (r.StudentID == nil) != (prev.StudentID == nil) {
-		return false
+	allowed := map[string]bool{prev.UserID: true}
+	if prev.StudentID != nil {
+		allowed[*prev.StudentID] = true
 	}
-	return r.StudentID == nil || *r.StudentID == *prev.StudentID
+	if prev.SupervisorID != nil {
+		allowed[*prev.SupervisorID] = true
+	}
+	for _, id := range []*string{&r.UserID, r.StudentID, r.SupervisorID} {
+		if id != nil && *id != "" && !allowed[*id] {
+			return false
+		}
+	}
+	return true
 }
 
 // --- revision summary ---
