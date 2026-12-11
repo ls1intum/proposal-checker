@@ -4,7 +4,7 @@ import { useSession } from "@/lib/session";
 import { ROLE_HIERARCHY } from "@/types/api";
 import type { AppRole, AnalyticsData, FailedReviewsData, CheckGroupMetrics, SeverityWeightRow, CheckGroupOrderRow } from "@/types/api";
 import type { ProviderType } from "@/types/review";
-import { Shield, ArrowLeft, ClipboardList, AlertTriangle, XCircle, FileStack, Activity, Gauge, Download, ListOrdered, Loader2 } from "lucide-react";
+import { Shield, ArrowLeft, ClipboardList, AlertTriangle, XCircle, FileStack, Activity, Gauge, Download, ListOrdered, Loader2, TrendingUp, Grid3x3 } from "lucide-react";
 import { Link } from "@/lib/nav";
 import { RoleConfigEditor } from "@/components/admin/role-config-editor";
 import { AnalyticsDashboard } from "@/components/admin/analytics-dashboard";
@@ -14,6 +14,8 @@ import { CheckMetricsDashboard } from "@/components/admin/check-metrics-dashboar
 import { SeverityConfigEditor } from "@/components/admin/severity-config-editor";
 import { AnalyticsExport } from "@/components/admin/analytics-export";
 import { CheckGroupOrderEditor } from "@/components/admin/check-group-order-editor";
+import { ScoreTrendsDashboard } from "@/components/admin/score-trends-dashboard";
+import { ImpactMatrixDashboard } from "@/components/admin/impact-matrix-dashboard";
 import { Footer } from "@/components/footer";
 
 interface AdminOverview {
@@ -22,6 +24,7 @@ interface AdminOverview {
   analytics: AnalyticsData | null;
   failedReviews: FailedReviewsData | null;
   checkMetrics: CheckGroupMetrics[] | null;
+  impactMatrix: Parameters<typeof ImpactMatrixDashboard>[0]["initialData"];
   templates: Parameters<typeof ReviewTemplatesEditor>[0]["initialTemplates"];
   severityWeights: SeverityWeightRow[];
   checkGroupOrder: CheckGroupOrderRow[];
@@ -52,7 +55,7 @@ export default function AdminPage() {
     );
   }
   const { config: configMap, configUnavailable, analytics: analyticsData, failedReviews: failedReviewsData,
-    checkMetrics: checkMetricsData, templates: templatesData, severityWeights: severityWeightsData, checkGroupOrder: checkGroupOrderData } = data;
+    checkMetrics: checkMetricsData, impactMatrix: impactMatrixData, templates: templatesData, severityWeights: severityWeightsData, checkGroupOrder: checkGroupOrderData } = data;
 
   return (
     <div className="relative min-h-screen bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950">
@@ -101,6 +104,15 @@ export default function AdminPage() {
           </div>
         </div>
 
+        {/* Student Score Trends */}
+        <div className="mb-8 rounded-2xl border border-white/10 bg-white/5 p-5 backdrop-blur-xl">
+          <div className="mb-4 flex items-center gap-2">
+            <TrendingUp className="h-4 w-4 text-blue-400" />
+            <h2 className="text-sm font-medium text-white/60">Student Score Trends</h2>
+          </div>
+          <ScoreTrendsDashboard />
+        </div>
+
         {/* Failed Reviews */}
         <div className="mb-8 rounded-2xl border border-white/10 bg-white/5 p-5 backdrop-blur-xl">
           <div className="mb-4 flex items-center gap-2">
@@ -117,6 +129,15 @@ export default function AdminPage() {
             <h2 className="text-sm font-medium text-white/60">Check Group Performance</h2>
           </div>
           <CheckMetricsDashboard initialData={checkMetricsData} />
+        </div>
+
+        {/* Finding Impact Matrix */}
+        <div className="mb-8 rounded-2xl border border-white/10 bg-white/5 p-5 backdrop-blur-xl">
+          <div className="mb-4 flex items-center gap-2">
+            <Grid3x3 className="h-4 w-4 text-blue-400" />
+            <h2 className="text-sm font-medium text-white/60">Finding Impact Matrix</h2>
+          </div>
+          <ImpactMatrixDashboard initialData={impactMatrixData} />
         </div>
 
         {/* Role-Provider Mapping */}

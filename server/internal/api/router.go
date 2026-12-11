@@ -72,6 +72,8 @@ func (s *Server) Router() http.Handler {
 	a.PATCH("/admin/role-config", s.patchRoleConfig)
 	a.GET("/admin/severity-config", s.getSeverityConfig)
 	a.PUT("/admin/severity-config", s.putSeverityConfig)
+	a.GET("/admin/score-trends", s.scoreTrends)
+	a.GET("/admin/impact-matrix", s.impactMatrix)
 	a.GET("/supervisor/overview", s.supervisorOverview)
 
 	a.GET("/config", s.config)

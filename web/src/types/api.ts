@@ -135,3 +135,36 @@ export interface ImprovementSummary {
   /** Previous review ID */
   previousReviewId: string;
 }
+
+// Score trends (admin dashboard), same shape as GET /api/admin/score-trends.
+export interface ScoreTrendPoint {
+  reviewId: string;
+  fileName: string | null;
+  date: string;
+  qualityScore: number;
+  findingCount: number;
+  overallAssessment: string | null;
+}
+
+export interface ScoreTrendStudent {
+  userId: string;
+  userName: string;
+  userEmail: string;
+  reviewCount: number;
+  avgScore: number;
+  latestScore: number;
+  trend: "improving" | "declining" | "stable";
+  improvementRate: number; // score change per review (positive = improving)
+  lastReviewDate: string;
+  points: ScoreTrendPoint[];
+}
+
+export interface ScoreTrendsSummary {
+  totalStudents: number;
+  avgImprovementRate: number;
+  bestImprover: { userId: string; userName: string; improvementRate: number } | null;
+  worstTrending: { userId: string; userName: string; improvementRate: number } | null;
+  improvingCount: number;
+  decliningCount: number;
+  stableCount: number;
+}

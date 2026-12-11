@@ -64,6 +64,12 @@ func (s *Server) adminOverview(c *gin.Context) {
 	} else {
 		out["checkGroupOrder"] = nonNilSlice(o)
 	}
+	if m, err := s.DB.GetFindingImpactMatrix(ctx); err != nil {
+		slog.Error("failed to load impact matrix", "error", err)
+		out["impactMatrix"] = nil
+	} else {
+		out["impactMatrix"] = m
+	}
 	writeJSON(c, 200, out)
 }
 

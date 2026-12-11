@@ -694,3 +694,43 @@ func (v *vt) intRange(o map[string]any, k string, path []any, min, max int) int 
 	}
 	return int(f)
 }
+
+// scoreTrends: GET /api/admin/score-trends[?userId=] (port of the former route).
+func (s *Server) scoreTrends(c *gin.Context) {
+	if _, ok := s.requireRole(c, "admin"); !ok {
+		return
+	}
+	ctx := c.Request.Context()
+	if uid := c.Query("userId"); uid != "" {
+		students, err := s.DB.GetStudentScoreTrends(ctx, uid)
+		if err != nil {
+			internal(c, "Failed to fetch score trend data", err)
+			return
+		}
+		if len(students) == 0 {
+			jsonErr(c, 404, "No completed reviews found for this user")
+			return
+		}
+		writeJSON(c, 200, students[0])
+		return
+	}
+	students, err := s.DB.GetStudentScoreTrends(ctx, "")
+	if err != nil {
+		internal(c, "Failed to fetch score trend data", err)
+		return
+	}
+	writeJSON(c, 200, gin.H{"students": students, "summary": db.ScoreTrendsSummaryOf(students)})
+}
+
+// impactMatrix: GET /api/admin/impact-matrix.
+func (s *Server) impactMatrix(c *gin.Context) {
+	if _, ok := s.requireRole(c, "admin"); !ok {
+		return
+	}
+	data, err := s.DB.GetFindingImpactMatrix(c.Request.Context())
+	if err != nil {
+		internal(c, "Failed to load impact matrix", err)
+		return
+	}
+	writeJSON(c, 200, gin.H{"data": data})
+}
