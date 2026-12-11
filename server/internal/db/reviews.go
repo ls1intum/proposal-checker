@@ -139,7 +139,7 @@ func (d *DB) InsertReview(ctx context.Context, id string, m ReviewMeta, pdfPath 
 // given retry_count), so late results of a cancelled or superseded attempt
 // cannot overwrite newer state. If the initial insert was lost, it inserts.
 func (d *DB) finishReview(ctx context.Context, id, status string, feedback any, errMsg *string, m ReviewMeta, retryCount int) error {
-	if IsErased(m.UserID) {
+	if IsErased(m.UserID) || (m.StudentID != nil && IsErased(*m.StudentID)) {
 		return nil
 	}
 	var fb any
@@ -212,13 +212,14 @@ func (d *DB) SoftDeleteReview(ctx context.Context, id string) (bool, error) {
 	return tag.RowsAffected() > 0, err
 }
 
-// GetReviewByID returns a non-deleted review with supervisor/student names.
+// GetReviewByID returns a non-deleted review with supervisor/student names,
+// or nil when there is none (like the former getReviewById).
 func (d *DB) GetReviewByID(ctx context.Context, id string) (*ReviewRow, error) {
 	r, err := scanReview(d.Pool.QueryRow(ctx, `SELECT `+reviewCols+`, su.name, st.name FROM reviews r
 		LEFT JOIN users su ON su.id = r.supervisor_id LEFT JOIN users st ON st.id = r.student_id
 		WHERE r.id = $1 AND r.deleted_at IS NULL`, id), true)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrNotFound
+		return nil, nil
 	}
 	return r, err
 }
@@ -315,32 +316,34 @@ func (d *DB) GetReviewCount(ctx context.Context, userID, search string) (int, er
 	return n, err
 }
 
-// ShareReview creates (or returns the existing) share token.
-func (d *DB) ShareReview(ctx context.Context, id string, expiresAt *time.Time, passwordHash *string) (string, *ISOTime, error) {
+// ShareReview creates (or returns the existing) share token. hasPassword is the
+// stored state, which can differ from the request when a link already existed.
+func (d *DB) ShareReview(ctx context.Context, id string, expiresAt *time.Time, passwordHash *string) (string, *ISOTime, bool, error) {
 	for attempt := 0; attempt < 3; attempt++ {
 		b := make([]byte, 8)
 		_, _ = rand.Read(b)
 		token := hex.EncodeToString(b) // 16 hex chars, same format as before
 		var tok string
 		var exp *time.Time
+		var hasPw bool
 		err := d.Pool.QueryRow(ctx, `UPDATE reviews SET share_token = COALESCE(share_token, $2),
 			share_expires_at = CASE WHEN share_token IS NULL THEN $3 ELSE share_expires_at END,
 			share_password_hash = CASE WHEN share_token IS NULL THEN $4 ELSE share_password_hash END,
 			updated_at = CASE WHEN share_token IS NULL THEN NOW() ELSE updated_at END
-			WHERE id = $1 RETURNING share_token, share_expires_at`, id, token, expiresAt, passwordHash).Scan(&tok, &exp)
+			WHERE id = $1 RETURNING share_token, share_expires_at, share_password_hash IS NOT NULL`, id, token, expiresAt, passwordHash).Scan(&tok, &exp, &hasPw)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return "", nil, ErrNotFound
+			return "", nil, false, ErrNotFound
 		}
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" && attempt < 2 {
 			continue
 		}
 		if err != nil {
-			return "", nil, err
+			return "", nil, false, err
 		}
-		return tok, isoPtr(exp), nil
+		return tok, isoPtr(exp), hasPw, nil
 	}
-	return "", nil, errors.New("failed to generate unique share token")
+	return "", nil, false, errors.New("failed to generate unique share token")
 }
 
 // UnshareReview revokes the share link.

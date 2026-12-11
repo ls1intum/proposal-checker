@@ -67,7 +67,7 @@ func (s *Server) postShare(c *gin.Context) {
 		}
 		hash = &h
 	}
-	token, exp, err := s.DB.ShareReview(c.Request.Context(), r.ID, expiresAt, hash)
+	token, exp, hasPw, err := s.DB.ShareReview(c.Request.Context(), r.ID, expiresAt, hash)
 	if err != nil {
 		internal(c, "Failed to share review", err)
 		return
@@ -76,8 +76,8 @@ func (s *Server) postShare(c *gin.Context) {
 	if hasExpiration && expiration != "" {
 		expLabel = expiration
 	}
-	audit(s, r.ID, sess, "share.created", map[string]any{"expiration": expLabel, "hasPassword": hash != nil})
-	writeJSON(c, 200, gin.H{"shareToken": token, "shareUrl": "/shared/" + token, "expiresAt": exp, "hasPassword": hash != nil})
+	audit(s, r.ID, sess, "share.created", map[string]any{"expiration": expLabel, "hasPassword": hasPw})
+	writeJSON(c, 200, gin.H{"shareToken": token, "shareUrl": "/shared/" + token, "expiresAt": exp, "hasPassword": hasPw})
 }
 
 func (s *Server) deleteShare(c *gin.Context) {
