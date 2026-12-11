@@ -231,7 +231,7 @@ func (s *Server) getImprovement(c *gin.Context) {
 				internal(c, "Failed to load review", err)
 				return
 			}
-			if pr != nil && pr.UserID == r.UserID {
+			if sameDocumentOwner(sess, r, pr) {
 				if pf := parseFB(pr.Feedback); pf != nil && pf.Findings != nil {
 					sum := improvementSummary{Available: true, PreviousCounts: countSev(pf.Findings), CurrentCounts: countSev(cur.Findings),
 						PreviousTotal: len(pf.Findings), CurrentTotal: len(cur.Findings), Fixed: []issue{}, NewIssues: []issue{}, Persistent: []issue{},
@@ -258,7 +258,7 @@ func (s *Server) getImprovement(c *gin.Context) {
 			internal(c, "Failed to load review", err)
 			return
 		}
-		if pr != nil {
+		if sameDocumentOwner(sess, r, pr) {
 			if pf := parseFB(pr.Feedback); pf != nil && pf.Findings != nil {
 				writeJSON(c, 200, compareReviews(pf.Findings, cur.Findings, pr.CreatedAt.String(), pr.ID))
 				return
@@ -274,16 +274,36 @@ func (s *Server) getImprovement(c *gin.Context) {
 		internal(c, "Failed to load previous reviews", err)
 		return
 	}
-	if len(prevs) == 0 {
+	var prev *db.ReviewRow
+	for _, p := range prevs {
+		if sameDocumentOwner(sess, r, p) {
+			prev = p
+			break
+		}
+	}
+	if prev == nil {
 		unavailable()
 		return
 	}
-	pf := parseFB(prevs[0].Feedback)
+	pf := parseFB(prev.Feedback)
 	if pf == nil || pf.Findings == nil {
 		unavailable()
 		return
 	}
-	writeJSON(c, 200, compareReviews(pf.Findings, cur.Findings, prevs[0].CreatedAt.String(), prevs[0].ID))
+	writeJSON(c, 200, compareReviews(pf.Findings, cur.Findings, prev.CreatedAt.String(), prev.ID))
+}
+
+// sameDocumentOwner reports whether a previous review may be compared with r
+// for this caller: the caller may read it and it belongs to the same student
+// (a supervisor's uploads for different students must not mix).
+func sameDocumentOwner(sess *sessionT, r, prev *db.ReviewRow) bool {
+	if prev == nil || !canAccessReview(sess, prev) || prev.UserID != r.UserID {
+		return false
+	}
+	if (r.StudentID == nil) != (prev.StudentID == nil) {
+		return false
+	}
+	return r.StudentID == nil || *r.StudentID == *prev.StudentID
 }
 
 // --- revision summary ---
@@ -317,9 +337,20 @@ func (s *Server) getRevisionSummary(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
+	sessAny, _ := c.Get("sess")
+	sess := sessAny.(*sessionT)
+	// A summary describes two reviews; the caller must be allowed to read both.
+	otherOK := func(id string) bool {
+		o, err := s.DB.GetReviewByID(ctx, id)
+		return err == nil && o != nil && canAccessReview(sess, o)
+	}
 	if old := c.Query("oldReviewId"); old != "" {
 		if !isUUID(old) {
 			jsonErr(c, 400, "Invalid oldReviewId")
+			return
+		}
+		if !otherOK(old) {
+			writeJSON(c, 200, gin.H{"available": false})
 			return
 		}
 		sum, err := s.DB.GetRevisionSummary(ctx, old, r.ID)
@@ -339,9 +370,15 @@ func (s *Server) getRevisionSummary(c *gin.Context) {
 		internal(c, "Failed to load summaries", err)
 		return
 	}
-	if len(list) > 0 {
-		writeJSON(c, 200, revisionResponse{true, &list[0]})
-		return
+	for i := range list {
+		other := list[i].OldReviewID
+		if other == r.ID {
+			other = list[i].NewReviewID
+		}
+		if otherOK(other) {
+			writeJSON(c, 200, revisionResponse{true, &list[i]})
+			return
+		}
 	}
 	g, err := s.DB.GetVersionGroup(ctx, r.ID)
 	if err != nil {
@@ -358,6 +395,9 @@ func (s *Server) getRevisionSummary(c *gin.Context) {
 		if this != nil && this.VersionNumber > 1 {
 			for _, v := range g.Versions {
 				if v.VersionNumber == this.VersionNumber-1 {
+					if !otherOK(v.ReviewID) {
+						break
+					}
 					gen, err := s.DB.GenerateRevisionSummary(ctx, v.ReviewID, r.ID)
 					if err != nil {
 						internal(c, "Failed to generate summary", err)

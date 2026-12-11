@@ -105,7 +105,8 @@ func (d *DB) ExportAllUserData(ctx context.Context, userID string) (map[string][
 			pr := q(`SELECT * FROM proposal_relationships WHERE source_review_id = ANY($1::uuid[])`, ids)
 			add("proposal_relationships", pr, false)
 			add("proposal_relationships", q(`SELECT * FROM proposal_relationships WHERE target_review_id = ANY($1::uuid[])`, ids), true)
-			add("revision_summaries", q(`SELECT * FROM revision_summaries WHERE old_review_id = ANY($1::uuid[]) OR new_review_id = ANY($1::uuid[])`, ids), false)
+			// Both sides must be the user's own reviews (a summary of a mixed pair would show another person's findings).
+			add("revision_summaries", q(`SELECT * FROM revision_summaries WHERE old_review_id = ANY($1::uuid[]) AND new_review_id = ANY($1::uuid[])`, ids), false)
 		}
 		for _, t := range []string{"notifications", "pinned_reviews", "readiness_checklists", "comment_reactions"} {
 			add(t, q(`SELECT * FROM `+t+` WHERE user_id = $1`, userID), false)
