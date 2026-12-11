@@ -244,6 +244,15 @@ func (s *Server) getConflicts(c *gin.Context) {
 		jsonErr(c, 400, "Invalid review ID")
 		return
 	}
+	// The former route returned conflicts of any review to every PhD user.
+	r, ok := s.loadReview(c, id)
+	if !ok {
+		return
+	}
+	if r == nil || !canAccessReview(sess, r) {
+		jsonErr(c, 404, "Review not found")
+		return
+	}
 	conf, err := s.DB.GetAnnotationConflicts(c.Request.Context(), id)
 	if err != nil {
 		internal(c, "Failed to load conflicts", err)

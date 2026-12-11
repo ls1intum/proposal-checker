@@ -207,7 +207,8 @@ func (s *Server) getImprovement(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if r == nil || (r.UserID != sess.User.ID && !isSupervisorRole(sess)) {
+	// Same rule as GET /api/review/:id (the former route let every PhD user in).
+	if r == nil || !canAccessReview(sess, r) {
 		jsonErr(c, 404, "Review not found")
 		return
 	}
@@ -301,7 +302,8 @@ func (s *Server) revisionPrelude(c *gin.Context) (*db.ReviewRow, bool) {
 	if !ok {
 		return nil, false
 	}
-	if r == nil || (r.UserID != sess.User.ID && !isSupervisorRole(sess)) {
+	// Same rule as GET /api/review/:id (the former route let every PhD user in).
+	if r == nil || !canAccessReview(sess, r) {
 		jsonErr(c, 404, "Review not found")
 		return nil, false
 	}
@@ -402,7 +404,7 @@ func (s *Server) postRevisionSummary(c *gin.Context) {
 		internal(c, "Failed to load review", err)
 		return
 	}
-	if or == nil || (or.UserID != sess.User.ID && !isSupervisorRole(sess)) {
+	if or == nil || !canAccessReview(sess, or) {
 		jsonErr(c, 404, "Old review not found")
 		return
 	}
