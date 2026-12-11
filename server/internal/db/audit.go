@@ -23,14 +23,18 @@ type AuditLogRow struct {
 	CreatedAt ISOTime         `json:"createdAt"`
 }
 
-// LogAuditEvent records an audit entry; errors are only logged.
+// LogAuditEvent records an audit entry; errors are only logged. It outlives a
+// cancelled request but waits at most 5 seconds, so a stalled database cannot
+// hold the request (or a review slot) forever.
 func (d *DB) LogAuditEvent(ctx context.Context, reviewID string, userID, userEmail *string, action string, details map[string]any, userName *string) {
 	var det any
 	if details != nil {
 		b, _ := json.Marshal(details)
 		det = string(b)
 	}
-	if _, err := d.Pool.Exec(context.WithoutCancel(ctx), `INSERT INTO review_audit_log (review_id, user_id, user_email, user_name, action, details)
+	actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if _, err := d.Pool.Exec(actx, `INSERT INTO review_audit_log (review_id, user_id, user_email, user_name, action, details)
 		VALUES ($1, $2, $3, $4, $5, $6)`, reviewID, userID, userEmail, userName, action, det); err != nil {
 		slog.Error("audit log failed", "error", err)
 	}
