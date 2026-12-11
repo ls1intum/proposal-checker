@@ -36,3 +36,22 @@ func TestReadersCovered(t *testing.T) {
 		}
 	}
 }
+
+func TestSameDocument(t *testing.T) {
+	cases := []struct {
+		name     string
+		r, prev  *db.ReviewRow
+		expected bool
+	}{
+		{"supervisor uploads the student's next version", rev("p", "s", "p"), rev("s", "s", "p"), true},
+		// The supervisor can read both, but the earlier file is the student's.
+		{"supervisor's own file after a student's file", rev("p", "", ""), rev("p", "s", "p"), false},
+		{"same supervisor, other student", rev("p", "b", "p"), rev("p", "a", "p"), false},
+		{"same owner", rev("s", "", ""), rev("s", "", ""), true},
+	}
+	for _, c := range cases {
+		if got := sameDocument(c.r, c.prev); got != c.expected {
+			t.Errorf("%s: got %v, want %v", c.name, got, c.expected)
+		}
+	}
+}

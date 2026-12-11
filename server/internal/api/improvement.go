@@ -297,7 +297,22 @@ func (s *Server) getImprovement(c *gin.Context) {
 // for this caller: the caller may read it, and so may everyone who can read r
 // (a supervisor's uploads for different students must not mix).
 func sameDocumentOwner(sess *sessionT, r, prev *db.ReviewRow) bool {
-	return prev != nil && canAccessReview(sess, prev) && readersCovered(r, prev)
+	return prev != nil && canAccessReview(sess, prev) && sameDocument(r, prev)
+}
+
+// documentOwner is the person a document belongs to: the assigned student, or
+// the uploader when no student is assigned.
+func documentOwner(r *db.ReviewRow) string {
+	if r.StudentID != nil && *r.StudentID != "" {
+		return *r.StudentID
+	}
+	return r.UserID
+}
+
+// sameDocument reports whether prev may serve as an earlier version of r: both
+// belong to the same person, and everyone who can read r can read prev.
+func sameDocument(r, prev *db.ReviewRow) bool {
+	return r != nil && prev != nil && documentOwner(r) == documentOwner(prev) && readersCovered(r, prev)
 }
 
 // readersCovered reports whether every person who can read r by name (owner,

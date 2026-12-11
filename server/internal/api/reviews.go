@@ -30,9 +30,9 @@ func assessment(fb json.RawMessage) *string {
 	return f.OverallAssessment
 }
 
-// enrichVersions adds file name, status and finding counts to each version the
-// caller may read. Other versions (deleted, or of another person when reviews
-// were linked across owners) keep only their number and show status "unknown".
+// enrichVersions adds file name, status and finding counts to each version.
+// Versions the caller may not read are left out; deleted ones keep only their
+// number and show status "unknown" (as before).
 func (s *Server) enrichVersions(ctx context.Context, sess *sessionT, g *db.VersionGroup) ([]versionItem, error) {
 	out := []versionItem{}
 	if g == nil {
@@ -43,8 +43,11 @@ func (s *Server) enrichVersions(ctx context.Context, sess *sessionT, g *db.Versi
 		if err != nil {
 			return nil, err
 		}
+		if r != nil && !canAccessReview(sess, r) {
+			continue // another person's review (linked by an admin): not even its ID
+		}
 		it := versionItem{ReviewID: v.ReviewID, VersionNumber: v.VersionNumber, CreatedAt: v.CreatedAt, Status: "unknown"}
-		if r != nil && canAccessReview(sess, r) {
+		if r != nil {
 			it.CreatedAt, it.FileName, it.Status = r.CreatedAt, r.FileName, r.Status
 			if hasFeedback(r) {
 				it.FindingCount = findingsCount(r.Feedback)
@@ -132,7 +135,7 @@ func (s *Server) postVersions(c *gin.Context) {
 	}
 	// Versions of one document belong to one person: comparisons copy the
 	// findings of one version into the next.
-	if !readersCovered(r, lr) && !readersCovered(lr, r) {
+	if !sameDocument(r, lr) && !sameDocument(lr, r) {
 		jsonErr(c, 409, "Reviews of different students cannot be linked as versions")
 		return
 	}
