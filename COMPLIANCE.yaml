@@ -1,0 +1,390 @@
+# COMPLIANCE.yaml
+#
+# Compliance record of this service against the AET Service Development Guidelines.
+# Copy this file to the root of the service repository as COMPLIANCE.yaml, fill it in and ask Stephan Krusche or the ITG to approve it.
+# The approval is valid for the commit named in approval.commit. Any later change to this file needs a new approval.
+#
+# status of a requirement:
+#   open            not checked yet
+#   met             fulfilled, evidence links to a file, a workflow run or a document
+#   not-applicable  does not apply to this service, note says why
+#   exception       not fulfilled, covered by an approved entry in exceptions
+#
+# Do not put internal hostnames, IP addresses, network layout or known weaknesses in this file (section 14).
+
+schema_version: 1
+guidelines_version: "2.8"
+
+service:
+  name: "Proposal Checker"
+  description: "AI-assisted review of thesis proposals and theses against the chair's writing guidelines, with feedback for students and supervisors"
+  repository: "https://github.com/ls1intum/proposal-checker"
+  documentation: "README.md"
+  owner: "Patrick Bassner, bassner@tum.de"
+  maintainers:
+    - "Patrick Bassner, bassner@tum.de"
+  incident_contact: "Patrick Bassner, bassner@tum.de"
+  support_address: "bassner@tum.de"
+
+deployment:
+  platform: "aet-cluster"
+  category: "project"
+  exposure: vpn
+  internet_justification: ""
+  go_live: "2026-02-27"
+  handover_to_itg: false
+
+data:
+  personal_data: true
+  pii_inventory: "docs/pii-inventory.md"
+  record_of_processing_activities: ""
+
+requirements:
+  # 1. Transport security
+  https-only:
+    section: 1
+    level: MUST
+    check: HTTPS only, TLS 1.2 or newer, plain HTTP only as redirect
+    status: met
+    evidence: "helm/proposal-checker/templates/ingress.yaml (TLS on); HTTP answers only with a 308 redirect to HTTPS, TLS 1.0 and 1.1 refused, TLS 1.2 and 1.3 offered (checked 2026-12-11)"
+  vpn-by-default:
+    section: 1
+    level: MUST
+    check: Reachable only through the TUM VPN, or internet access justified in deployment.internet_justification and approved by the ITG
+    status: open
+    evidence: ""
+    note: "Ingress through the ITG-provided internal Traefik (helm/proposal-checker/values.yaml, ingress.className). VPN-only reachability to be confirmed by the ITG."
+  certificate:
+    section: 1
+    level: MUST
+    check: Valid certificate from Let's Encrypt, DFN ACME or RBG, renewed automatically or by a documented procedure
+    status: met
+    evidence: "helm/proposal-checker/templates/ingress.yaml (cert-manager annotation), values.yaml ingress.certManager.clusterIssuer: certificate issued and renewed automatically through the ITG ACME issuer"
+  hsts:
+    section: 1, 8
+    level: MUST
+    check: Strict-Transport-Security with includeSubDomains and max-age of at least 1 year
+    status: met
+    evidence: "server/internal/httpx/middleware.go (Strict-Transport-Security: max-age=31536000; includeSubDomains on every response)"
+
+  # 2. Authentication and authorization
+  login:
+    section: 2
+    level: MUST
+    check: OIDC with the AET Keycloak for TUM users, otherwise a documented reason
+    status: met
+    evidence: "server/internal/auth/auth.go (OIDC with the AET Keycloak, PKCE, state and nonce), helm/proposal-checker/values.yaml (AUTH_KEYCLOAK_ISSUER)"
+  admin-mfa:
+    section: 2
+    level: MUST
+    check: Administrative actions need a passkey or a multi-factor login
+    status: open
+    evidence: ""
+    note: "Waiting for the AET Keycloak to pass the TUM login's MFA level (acr) to clients and for the ITG to document the claim. The admin check in the app follows then."
+  passkey-login:
+    section: 2
+    level: SHOULD
+    check: Login with the AET passkey extension offered
+    status: open
+    evidence: ""
+    note: "SHOULD, skipped: depends on the same Keycloak work as admin-mfa."
+  token-validation:
+    section: 2
+    level: MUST
+    check: Tokens validated on every request (signature, issuer, audience, expiry)
+    status: met
+    evidence: "server/internal/auth/auth.go: ID token verified at login with go-oidc (signature, issuer, audience, expiry, nonce); every request checks the server-side session and its expiry and refreshes the Keycloak tokens when the access token expires; a failed refresh ends the session"
+  permission-checks:
+    section: 2
+    level: MUST
+    check: Explicit permission checks on every non-public endpoint
+    status: met
+    evidence: "server/internal/api/server.go (requireAuth, requireRole, canAccess); every handler in server/internal/api/router.go calls them; AGENTS.md states the rule"
+  public-endpoints:
+    section: 2
+    level: MUST
+    check: Public endpoints listed in the administrator documentation, personal data only with an approved exception
+    status: met
+    evidence: "docs/admin-guide.md, section Public endpoints (no personal data on public endpoints)"
+  service-auth:
+    section: 2
+    level: MUST
+    check: Service-to-service calls authenticated
+    status: met
+    evidence: "server/internal/llm/client.go (API key per LLM provider), server/internal/auth/auth.go (Keycloak client secret); keys come from the Kubernetes Secret in helm/proposal-checker/templates/secret.yaml"
+
+  # 3. Technology stack
+  approved-stack:
+    section: 3
+    level: MUST
+    check: Only approved technologies in supported versions, or an approved exception
+    status: met
+    evidence: "Server in Go with Gin (server/), web client in TypeScript and React built with Vite and served as static files (web/), PostgreSQL. Node.js runs only at build time."
+
+  # 4. Secrets
+  no-secrets-in-repo:
+    section: 4
+    level: MUST
+    check: No secrets in the repository or images, secret scanning and push protection on
+    status: met
+    evidence: ".gitignore (.env*, helm/values-secrets.yaml), .dockerignore; secret scanning and push protection enabled on the repository"
+  strong-secrets:
+    section: 4
+    level: MUST
+    check: No default secrets, separate secrets per environment, .env.example lists every secret
+    status: open
+    evidence: "No default secrets: server/internal/config/config.go (AUTH_SECRET required, at least 32 characters), docker/docker-compose.yml (POSTGRES_PASSWORD required), empty secrets in helm/proposal-checker/values.yaml; .env.example lists every secret"
+    note: "Separate LLM API keys for local development: planned."
+
+  # 5. Packaging and deployment
+  containers:
+    section: 5
+    level: MUST
+    check: Containerized with Compose or Helm, no bare-metal installs
+    status: met
+    evidence: "docker/Dockerfile, helm/proposal-checker/"
+  cluster-exposure:
+    section: 5
+    level: MUST
+    check: In Kubernetes, exposed only through the ITG-provided Traefik or Envoy Gateway
+    status: met
+    evidence: "helm/proposal-checker/values.yaml (ingress.className traefik-internal, the ITG-provided Traefik)"
+  image-tags:
+    section: 5
+    level: MUST
+    check: Pinned base images, no latest for images you build, pull policy for moving tags
+    status: met
+    evidence: "docker/Dockerfile (base images pinned by version, updated by Renovate); images published with semantic version tags; chart default tag = appVersion with pullPolicy IfNotPresent"
+  resource-limits:
+    section: 5
+    level: MUST
+    check: CPU and memory limits on VMs shared by several services
+    status: met
+    evidence: "helm/proposal-checker/values.yaml (resources.limits)"
+  restart-probes:
+    section: 5
+    level: MUST
+    check: Restart policy (Compose) or liveness and readiness probes (Kubernetes)
+    status: met
+    evidence: "helm/proposal-checker/templates/deployment.yaml (livenessProbe /api/health, readinessProbe /api/ready with database check)"
+  ansible-role:
+    section: 5
+    level: SHOULD
+    check: Ansible role for Docker deployments
+    status: not-applicable
+    evidence: ""
+    note: "Runs in Kubernetes with Helm, no Docker deployment on a VM."
+  non-root:
+    section: 5
+    level: SHOULD
+    check: Containers run as a non-root user
+    status: met
+    evidence: "docker/Dockerfile (USER 1001), helm deployment securityContext (runAsNonRoot, readOnlyRootFilesystem, no privilege escalation, all capabilities dropped)"
+
+  # 6. Dependencies
+  lock-files:
+    section: 6
+    level: MUST
+    check: Lock files committed for every ecosystem
+    status: met
+    evidence: "server/go.sum, web/package-lock.json; GitHub Actions pinned to commit SHAs in .github/workflows/build.yml"
+  dependency-updates:
+    section: 6
+    level: MUST
+    check: Renovate and/or Mend enabled, Dependabot alerts on
+    status: met
+    evidence: "renovate.json (Renovate app installed in the ls1intum organization); Dependabot alerts enabled"
+  image-scan:
+    section: 6
+    level: MUST
+    check: Image vulnerability scan in CI
+    status: met
+    evidence: ".github/workflows/build.yml (Trivy scan of every image, fails on fixable critical or high findings)"
+  sbom:
+    section: 6
+    level: MUST
+    check: SBOM included with every release
+    status: met
+    evidence: ".github/workflows/build.yml (SPDX SBOM artifact per build, SBOM attestation pushed with every published image)"
+  patch-deadlines:
+    section: 6
+    level: MUST
+    check: No open critical or high vulnerability past its deadline
+    status: met
+    evidence: "Trivy scan of the 1.0.0 image on 2026-12-11: no fixable critical or high findings; CI blocks new ones"
+
+  # 7. Repository and CI
+  repository:
+    section: 7
+    level: MUST
+    check: Repository in an AET GitHub organization, CODEOWNERS or equivalent, branch protection on public repositories
+    status: open
+    evidence: "Repository in the ls1intum organization; .github/CODEOWNERS"
+    note: "Branch protection for main follows once the CI checks of the first pull request exist."
+  ci-tests:
+    section: 7
+    level: MUST
+    check: Build, lint, unit and integration tests run on every pull request
+    status: met
+    evidence: ".github/workflows/build.yml: gofmt, go vet, go test with a PostgreSQL service (unit and integration tests), web lint, typecheck and build on every pull request"
+  image-publish:
+    section: 7
+    level: MUST
+    check: Image published to ghcr.io on merge and release
+    status: met
+    evidence: ".github/workflows/build.yml publishes ghcr.io/ls1intum/proposal-checker on every push to main and on v* release tags"
+
+  # 8. Application security
+  security-headers:
+    section: 8
+    level: MUST
+    check: Required security headers and CORS policy in place
+    status: met
+    evidence: "server/internal/httpx/middleware.go (HSTS, Content-Security-Policy, X-Content-Type-Options, Referrer-Policy, X-Frame-Options); no CORS headers, cross-site writes rejected (SameOrigin)"
+  input-validation:
+    section: 8
+    level: MUST
+    check: Server-side input validation, no internal details in error responses
+    status: met
+    evidence: "Parameterized SQL (pgx) in server/internal/db; request validation in server/internal/api; internal errors are logged and answered with a generic message"
+  rate-limiting:
+    section: 8
+    level: MUST
+    check: Public endpoints rate limited
+    status: met
+    evidence: "server/internal/api/router.go (/api/auth/*: 120 requests per minute per IP), review submission limit per user, share password attempts (5 per 15 minutes)"
+  security-md:
+    section: 7, 8
+    level: MUST
+    check: SECURITY.md names the reporting channel
+    status: met
+    evidence: "SECURITY.md (private vulnerability reporting on GitHub and email)"
+
+  # 9. Data management
+  migrations:
+    section: 9
+    level: MUST
+    check: Schema changes through a migration tool
+    status: met
+    evidence: "server/internal/db/migrations (goose, run at start)"
+  backups:
+    section: 9
+    level: MUST
+    check: Automated backups of every persistent store
+    status: not-applicable
+    evidence: ""
+    note: "Section 9 asks for backups and restore tests of services on VMs. This service runs in Kubernetes; uploaded PDFs are deleted after 24 hours."
+  restore-test:
+    section: 9
+    level: MUST
+    check: Restore test done and logged
+    status: not-applicable
+    evidence: ""
+    note: "See backups."
+
+  # 10. Operations
+  health-endpoints:
+    section: 10
+    level: MUST
+    check: Liveness and readiness endpoints
+    status: met
+    evidence: "/api/health (liveness) and /api/ready (readiness with database check) in server/internal/api/router.go"
+  metrics:
+    section: 10
+    level: MUST
+    check: Prometheus metrics, not public
+    status: met
+    evidence: "Prometheus metrics on a separate port, not in the ingress, bearer token required (server/cmd/server/main.go, server/internal/metrics, docs/admin-guide.md)"
+  logging:
+    section: 10
+    level: MUST
+    check: Structured logs to stdout, no secrets
+    status: met
+    evidence: "JSON logs to stdout via log/slog (server/cmd/server/main.go); no document text, tokens or keys are logged"
+  log-retention:
+    section: 10
+    level: SHOULD
+    check: Logs deleted after at most 30 days
+    status: open
+    evidence: ""
+    note: "SHOULD, skipped: log retention is set by the cluster logging, not by the service."
+  alerting:
+    section: 10
+    level: MUST
+    check: Alerts routed to a named person or channel
+    status: open
+    evidence: ""
+    note: "Alert rules follow once the cluster monitoring scrapes the metrics port; alerts go to the owner. Suggested rules in docs/admin-guide.md."
+
+  # 11. Releases
+  releases:
+    section: 11
+    level: MUST
+    check: Semantic versioning, changelog and documented rollback
+    status: met
+    evidence: "Semantic version tags (v1.0.0), CHANGELOG.md, rollback in docs/admin-guide.md, release steps in docs/maintainer-guide.md"
+
+  # 12. Privacy and legal
+  pii-inventory:
+    section: 12
+    level: MUST
+    check: PII inventory complete, including external services
+    status: met
+    evidence: "docs/pii-inventory.md (stored data, external services, deletion)"
+  retention:
+    section: 12
+    level: MUST
+    check: Retention periods and deletion process defined
+    status: met
+    evidence: "Reviews deleted RETENTION_DAYS (365) after the last change, PDFs after 24 hours, expired sessions daily (server/internal/retention); documented in the privacy statement and docs/pii-inventory.md"
+  processing-record:
+    section: 12
+    level: MUST
+    check: Entry in the TUM record of processing activities
+    status: open
+    evidence: ""
+    note: "Entry in the TUM record of processing activities to be requested by the owner."
+  legal-pages:
+    section: 12
+    level: MUST
+    check: Privacy statement and imprint linked on every page
+    status: met
+    evidence: "web/src/components/footer.tsx (imprint and privacy statement) on every page"
+  accessibility:
+    section: 12
+    level: SHOULD
+    check: Accessibility statement, WCAG 2.1 AA
+    status: open
+    evidence: ""
+    note: "SHOULD, skipped for now: no accessibility statement yet."
+  license:
+    section: 12
+    level: MUST
+    check: LICENSE file, dependency licenses compatible
+    status: met
+    evidence: "LICENSE (MIT); dependencies are MIT, BSD-3-Clause, Apache-2.0, ISC or 0BSD, the Geist fonts OFL-1.1 (checked with go-licenses and license-checker on 2026-12-11)"
+
+  # 13. and 14. Ownership and documentation
+  ownership:
+    section: 13
+    level: MUST
+    check: Owner, maintainer and incident contact named in service
+    status: met
+    evidence: "service.owner, maintainers and incident_contact in this file; .github/CODEOWNERS"
+  documentation:
+    section: 14
+    level: MUST
+    check: User, maintainer, administrator and AGENTS.md documentation complete
+    status: met
+    evidence: "docs/user-guide.md, docs/admin-guide.md, docs/maintainer-guide.md (with component diagram), AGENTS.md, README.md"
+
+# Every requirement with status exception needs an entry here (section 0).
+exceptions: []
+
+# A skipped SHOULD needs a written reason: add a note field to the requirement (section 0).
+
+approval:
+  approved_by: ""
+  approved_on: ""
+  commit: ""
+  next_review: ""
