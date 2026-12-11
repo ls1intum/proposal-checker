@@ -1,6 +1,12 @@
-node_modules
-.next
-.env*
-!.env.example
+**/node_modules
+web/dist
+server/bin
 .git
-.idea
+.github
+.claude
+helm
+docs
+*.md
+!server/internal/llm/guidelines/*.md
+!server/internal/llm/prompts/*.md
+.env*

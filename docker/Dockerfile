@@ -1,44 +1,48 @@
-FROM node:22-slim AS base
+# Build context: repository root (docker build -f docker/Dockerfile .)
 
-# Install dependencies only when needed
-FROM base AS deps
-WORKDIR /app
-COPY package.json package-lock.json* ./
+# 1. Web client (Node.js only at build time)
+FROM node:24-slim AS web
+WORKDIR /src/web
+COPY web/package.json web/package-lock.json ./
 RUN npm ci
-
-# Build the application
-FROM base AS builder
-WORKDIR /app
-COPY --from=deps /app/node_modules ./node_modules
-COPY . .
+COPY web/ ./
+# The guidelines page imports the guideline markdown from the server tree.
+COPY server/internal/llm/guidelines/ /src/server/internal/llm/guidelines/
 RUN npm run build
 
-# Production image
-FROM base AS runner
+# 2. Go server
+FROM golang:1.27-trixie AS server
+WORKDIR /src/server
+COPY server/go.mod server/go.sum ./
+RUN go mod download
+COPY server/ ./
+ARG VERSION=dev
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/proposal-checker ./cmd/server
+
+# 3. Runtime: Debian slim with Poppler (pdftotext, pdftoppm, pdfinfo)
+FROM debian:trixie-slim
+RUN apt-get update \
+    && apt-get upgrade -y \
+    && apt-get install -y --no-install-recommends poppler-utils ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system --gid 1001 app \
+    && useradd --system --uid 1001 --gid app --home-dir /app --shell /usr/sbin/nologin app \
+    && mkdir -p /data/uploads /app \
+    && chown app:app /data/uploads
+
 WORKDIR /app
-ENV NODE_ENV=production
+COPY --from=server /out/proposal-checker /app/proposal-checker
+COPY --from=web /src/web/dist /app/web
 
-RUN addgroup --system --gid 1001 nodejs
-RUN adduser --system --uid 1001 nextjs
+ENV PORT=3000 \
+    WEB_DIR=/app/web \
+    UPLOAD_DIR=/data/uploads \
+    XDG_CACHE_HOME=/tmp/.cache
 
-# Install poppler-utils for pdftoppm (PDF page rendering)
-RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils \
-    && rm -rf /var/lib/apt/lists/*
-
-# Create upload directory owned by nextjs user so PDF saves work with Docker volumes
-RUN mkdir -p /data/uploads && chown nextjs:nodejs /data/uploads
-
-COPY --from=builder /app/public ./public
-COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
-COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
-
-USER nextjs
-
-EXPOSE 3000
-ENV PORT=3000
-ENV HOSTNAME="0.0.0.0"
+USER 1001:1001
+EXPOSE 3000 9090
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD node -e "fetch('http://localhost:3000/api/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"
+  CMD ["/app/proposal-checker", "healthcheck"]
 
-CMD ["node", "server.js"]
+ENTRYPOINT ["/app/proposal-checker"]
