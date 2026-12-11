@@ -7,6 +7,7 @@ import { Users, ArrowLeft, Loader2 } from "lucide-react";
 import { Link } from "@/lib/nav";
 import { OverviewCards } from "@/components/supervisor/overview-cards";
 import { StudentList } from "@/components/supervisor/student-list";
+import { Footer } from "@/components/footer";
 
 /** Supervisor dashboard. Data comes from GET /api/supervisor/overview (was server-rendered before). */
 export default function SupervisorPage() {
@@ -136,6 +137,7 @@ export default function SupervisorPage() {
             <StudentList groups={studentGroups} />
           </div>
         </main>
+        <Footer />
       </div>
     </div>
   );

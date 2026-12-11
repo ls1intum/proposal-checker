@@ -24,6 +24,7 @@ import {
 import { Link } from "@/lib/nav";
 import { DeleteReviewButton } from "@/components/delete-review-button";
 import { Tag, Filter, User } from "lucide-react";
+import { Footer } from "@/components/footer";
 
 const STALE_RUNNING_MS = 20 * 60 * 1000; // 20 minutes
 
@@ -931,6 +932,7 @@ function ReviewsPageInner() {
             </>
           )}
         </main>
+        <Footer />
 
       </div>
     </div>

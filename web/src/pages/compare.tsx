@@ -7,6 +7,7 @@ import type { LucideIcon } from "lucide-react";
 import { UserMenu } from "@/components/auth/user-menu";
 import type { Finding, MergedFeedback, Severity } from "@/types/review";
 import { cn } from "@/lib/utils";
+import { Footer } from "@/components/footer";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -352,6 +353,7 @@ function ComparePageInner() {
             </>
           )}
         </main>
+        <Footer />
       </div>
     </div>
   );

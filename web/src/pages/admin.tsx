@@ -14,6 +14,7 @@ import { CheckMetricsDashboard } from "@/components/admin/check-metrics-dashboar
 import { SeverityConfigEditor } from "@/components/admin/severity-config-editor";
 import { AnalyticsExport } from "@/components/admin/analytics-export";
 import { CheckGroupOrderEditor } from "@/components/admin/check-group-order-editor";
+import { Footer } from "@/components/footer";
 
 interface AdminOverview {
   config: Record<AppRole, ProviderType[]>;
@@ -166,6 +167,7 @@ export default function AdminPage() {
           <span className="text-sm font-medium">View all reviews &rarr;</span>
         </Link>
         </main>
+        <Footer />
       </div>
     </div>
   );
