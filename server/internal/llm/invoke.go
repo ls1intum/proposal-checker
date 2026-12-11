@@ -154,7 +154,7 @@ func StructuredInvoke[T any](ctx context.Context, m *Model, msgs []Message, inst
 	if len(preview) > 200 {
 		preview = preview[:200]
 	}
-	slog.Info("JSON parse failed, retrying with fix prompt", "raw_start", preview)
+	slog.Info("JSON parse failed, retrying with fix prompt", "error", perr.Error(), "raw_start", preview)
 	retry := append(append([]Message(nil), augmented...),
 		Message{Role: "assistant", Text: strings.TrimSpace(stripThink(text))},
 		Message{Role: "user", Text: fmt.Sprintf("The JSON you provided was invalid. Error: %s\n\nPlease output ONLY valid JSON matching the schema. No markdown fences, no extra text.", perr.Error())},
