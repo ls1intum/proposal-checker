@@ -1,12 +1,17 @@
+# Local stack: Postgres + the app image.
+# Needs ../.env.local with at least POSTGRES_PASSWORD, AUTH_SECRET, the Keycloak
+# settings (AUTH_KEYCLOAK_ID, AUTH_KEYCLOAK_SECRET, AUTH_KEYCLOAK_ISSUER) and
+# one LLM provider. Ports are bound to localhost only. Run from the repo root:
+#   docker compose --env-file .env.local -f docker/docker-compose.yml up --build
 services:
   postgres:
-    image: postgres:17-alpine
+    image: postgres:18-alpine
     environment:
       POSTGRES_DB: proposal_checker
       POSTGRES_USER: proposal_checker
-      POSTGRES_PASSWORD: proposal_checker
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.local}
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - pgdata:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U proposal_checker"]
       interval: 10s
@@ -19,11 +24,12 @@ services:
       context: ..
       dockerfile: docker/Dockerfile
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     env_file:
       - ../.env.local
     environment:
-      DATABASE_URL: postgres://proposal_checker:proposal_checker@postgres:5432/proposal_checker
+      DATABASE_URL: postgres://proposal_checker:${POSTGRES_PASSWORD}@postgres:5432/proposal_checker?sslmode=disable
+      AUTH_URL: http://localhost:3000
       UPLOAD_DIR: /data/uploads
     volumes:
       - uploads:/data/uploads

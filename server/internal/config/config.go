@@ -101,6 +101,11 @@ func Load() (*Config, error) {
 	if !c.DevMode && (c.KeycloakID == "" || c.KeycloakSecret == "" || c.KeycloakIssuer == "") {
 		return nil, fmt.Errorf("AUTH_KEYCLOAK_ID, AUTH_KEYCLOAK_SECRET and AUTH_KEYCLOAK_ISSUER are required")
 	}
+	// The login callback URL and the cookie Secure flag come from AUTH_URL, so
+	// request headers (Host, X-Forwarded-*) never decide them in production.
+	if !c.DevMode && c.AuthURL == "" {
+		return nil, fmt.Errorf("AUTH_URL is required (for example https://proposal.example.org)")
+	}
 	return c, nil
 }
 
