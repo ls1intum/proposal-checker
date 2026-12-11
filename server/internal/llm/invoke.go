@@ -168,7 +168,7 @@ func StructuredInvoke[T any](ctx context.Context, m *Model, msgs []Message, inst
 	}
 	data, perr = parseWith(text2, validate)
 	if perr != nil {
-		return zero, nil, fmt.Errorf("Failed to get valid structured output after retry: %s", perr.Error())
+		return zero, nil, &StructuredOutputError{Cause: perr}
 	}
 	switch {
 	case usage != nil && usage2 != nil:

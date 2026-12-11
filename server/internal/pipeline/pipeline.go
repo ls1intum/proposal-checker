@@ -76,7 +76,7 @@ func Run(cancelCtx context.Context, data []byte, o Options, cb Callbacks) {
 		cb.OnError(fmt.Sprintf("Review timed out after %d minutes", minutes))
 		return
 	}
-	slog.Error("pipeline failed", "error", err.Error())
+	slog.Error("pipeline failed", "error", llm.LogSafe(err))
 	cb.OnError(err.Error())
 }
 

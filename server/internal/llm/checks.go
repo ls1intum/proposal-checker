@@ -139,7 +139,7 @@ func RunCheckGroup(ctx context.Context, in CheckInput) (*CheckOutput, *Usage, er
 		if !useImages || ctx.Err() != nil {
 			return nil, nil, err
 		}
-		slog.Warn("multimodal call failed, retrying text-only", "group", in.GroupID, "error", err.Error())
+		slog.Warn("multimodal call failed, retrying text-only", "group", in.GroupID, "error", LogSafe(err))
 		out, usage, err = StructuredInvoke(ctx, in.Model, textMsgs, CheckJSONInstructions, ValidateCheckOutput, in.Callbacks)
 		if err != nil {
 			return nil, nil, err
@@ -317,7 +317,7 @@ func runOne(ctx context.Context, in RunAllInput, g string, sent map[int]bool, mu
 			return r
 		}
 		lastErr = err.Error()
-		slog.Error("check failed", "group", g, "attempt", attempt+1, "error", lastErr)
+		slog.Error("check failed", "group", g, "attempt", attempt+1, "error", LogSafe(err))
 		if ctx.Err() != nil {
 			break
 		}

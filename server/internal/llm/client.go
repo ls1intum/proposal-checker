@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -293,7 +292,7 @@ func parseChatEvent(fn func(Chunk)) func(string, string) error {
 			return fmt.Errorf("invalid stream chunk: %w", err)
 		}
 		if ev.Error != nil {
-			return errors.New(ev.Error.Message)
+			return &ProviderError{Message: ev.Error.Message}
 		}
 		var c Chunk
 		if len(ev.Choices) > 0 {
@@ -366,12 +365,12 @@ func parseResponsesEvent(fn func(Chunk)) func(string, string) error {
 			if ev.Response != nil && ev.Response.Error != nil {
 				msg = ev.Response.Error.Message
 			}
-			return errors.New(msg)
+			return &ProviderError{Message: msg}
 		case "error":
 			if ev.Message == "" {
 				ev.Message = "stream error"
 			}
-			return errors.New(ev.Message)
+			return &ProviderError{Message: ev.Message}
 		}
 		return nil
 	}
