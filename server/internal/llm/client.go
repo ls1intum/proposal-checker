@@ -100,7 +100,30 @@ type APIError struct {
 }
 
 func (e *APIError) Error() string {
-	return fmt.Sprintf("%d %s", e.Status, strings.TrimSpace(e.Body))
+	return fmt.Sprintf("%d %s", e.Status, apiErrorText(e.Body))
+}
+
+// apiErrorText keeps only the provider's error message (not the whole body)
+// and caps it, so logs and stored errors do not carry long provider output.
+func apiErrorText(body string) string {
+	var v struct {
+		Error any `json:"error"`
+	}
+	msg := strings.TrimSpace(body)
+	if json.Unmarshal([]byte(body), &v) == nil {
+		switch e := v.Error.(type) {
+		case string:
+			msg = e
+		case map[string]any:
+			if m, ok := e["message"].(string); ok {
+				msg = m
+			}
+		}
+	}
+	if r := []rune(msg); len(r) > 300 {
+		msg = string(r[:300]) + "…"
+	}
+	return msg
 }
 
 func (m *Model) endpoint(path string) string {

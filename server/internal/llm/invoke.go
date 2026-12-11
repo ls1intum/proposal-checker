@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"regexp"
@@ -150,11 +151,13 @@ func StructuredInvoke[T any](ctx context.Context, m *Model, msgs []Message, inst
 	if perr == nil {
 		return data, usage, nil
 	}
-	preview := text
-	if len(preview) > 200 {
-		preview = preview[:200]
+	// Log only the kind of problem: model output may quote the document.
+	var ve *ValidationError
+	if errors.As(perr, &ve) {
+		slog.Info("JSON validation failed, retrying with fix prompt", "issues", ve.LogSummary(), "output_bytes", len(text))
+	} else {
+		slog.Info("JSON parse failed, retrying with fix prompt", "output_bytes", len(text))
 	}
-	slog.Info("JSON parse failed, retrying with fix prompt", "error", perr.Error(), "raw_start", preview)
 	retry := append(append([]Message(nil), augmented...),
 		Message{Role: "assistant", Text: strings.TrimSpace(stripThink(text))},
 		Message{Role: "user", Text: fmt.Sprintf("The JSON you provided was invalid. Error: %s\n\nPlease output ONLY valid JSON matching the schema. No markdown fences, no extra text.", perr.Error())},

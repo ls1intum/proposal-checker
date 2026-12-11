@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"strings"
 	"unicode/utf16"
 )
 
@@ -123,12 +124,33 @@ func (v *validator) add(path []any, code, msg string) {
 	v.issues = append(v.issues, issue{Code: code, Path: p, Message: msg})
 }
 
+// ValidationError lists schema violations. Error() has the Zod-like JSON text
+// that is sent back to the model; LogSummary has no values from the output.
+type ValidationError struct{ Issues []issue }
+
+func (e *ValidationError) Error() string {
+	b, _ := json.MarshalIndent(e.Issues, "", "  ")
+	return string(b)
+}
+
+// LogSummary returns "code at path" items without any model output.
+func (e *ValidationError) LogSummary() []string {
+	out := make([]string, 0, len(e.Issues))
+	for _, i := range e.Issues {
+		parts := make([]string, len(i.Path))
+		for k, p := range i.Path {
+			parts[k] = fmt.Sprint(p)
+		}
+		out = append(out, i.Code+" at "+strings.Join(parts, "."))
+	}
+	return out
+}
+
 func (v *validator) err() error {
 	if len(v.issues) == 0 {
 		return nil
 	}
-	b, _ := json.MarshalIndent(v.issues, "", "  ")
-	return fmt.Errorf("%s", b)
+	return &ValidationError{Issues: v.issues}
 }
 
 func at(path []any, k any) []any { return append(append([]any{}, path...), k) }
