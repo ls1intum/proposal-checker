@@ -44,6 +44,16 @@ var (
 	}, []string{"route", "method"})
 )
 
+// metricMethod limits the method label to known values (clients choose the
+// method freely, and every new label value is a new time series).
+func metricMethod(m string) string {
+	switch m {
+	case "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS":
+		return m
+	}
+	return "other"
+}
+
 // Observe logs every request as JSON and records metrics. Query strings are not
 // logged (share tokens and codes must not end up in logs).
 func Observe() gin.HandlerFunc {
@@ -60,9 +70,10 @@ func Observe() gin.HandlerFunc {
 		}
 		status := c.Writer.Status()
 		d := time.Since(start)
-		httpRequests.WithLabelValues(route, c.Request.Method, strconv.Itoa(status)).Inc()
+		method := metricMethod(c.Request.Method)
+		httpRequests.WithLabelValues(route, method, strconv.Itoa(status)).Inc()
 		if route != "/api/review/:id/stream" {
-			httpDuration.WithLabelValues(route, c.Request.Method).Observe(d.Seconds())
+			httpDuration.WithLabelValues(route, method).Observe(d.Seconds())
 		}
 		if route == "/api/health" || route == "/api/ready" || route == "spa" {
 			return
