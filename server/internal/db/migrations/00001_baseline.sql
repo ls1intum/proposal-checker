@@ -621,6 +621,21 @@ SELECT user_id, user_email, user_name FROM (
 ORDER BY created_at DESC
 ON CONFLICT DO NOTHING;
 
+-- Merge users that share an email (the same person with different Keycloak
+-- subjects) before the unique index: keep the most recently updated row and
+-- move reviews and audit entries to it (ported from src/lib/db.ts).
+CREATE TEMP TABLE pc_user_merge ON COMMIT DROP AS
+SELECT id AS old_id, keep_id FROM (
+  SELECT id, first_value(id) OVER (PARTITION BY email ORDER BY updated_at DESC, id) AS keep_id
+  FROM users WHERE email != ''
+) ranked
+WHERE id <> keep_id;
+UPDATE reviews SET user_id = m.keep_id FROM pc_user_merge m WHERE reviews.user_id = m.old_id;
+UPDATE reviews SET student_id = m.keep_id FROM pc_user_merge m WHERE reviews.student_id = m.old_id;
+UPDATE reviews SET supervisor_id = m.keep_id FROM pc_user_merge m WHERE reviews.supervisor_id = m.old_id;
+UPDATE review_audit_log SET user_id = m.keep_id FROM pc_user_merge m WHERE review_audit_log.user_id = m.old_id;
+DELETE FROM users USING pc_user_merge m WHERE users.id = m.old_id;
+
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_unique ON users(email) WHERE email != '';
 -- +goose StatementEnd
 

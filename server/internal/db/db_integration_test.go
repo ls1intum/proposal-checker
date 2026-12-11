@@ -193,3 +193,42 @@ func TestRetentionPurge(t *testing.T) {
 		t.Fatalf("unknown id: deleted=%v err=%v", deleted, err)
 	}
 }
+
+// An old database without the unique email index can hold two users with the
+// same email. The baseline merges them into the most recently updated row.
+func TestBaselineMergesDuplicateEmails(t *testing.T) {
+	d := testDB(t)
+	ctx := context.Background()
+	setup := []string{
+		`DROP INDEX idx_users_email_unique`,
+		`DROP TABLE goose_db_version`,
+		`INSERT INTO users (id, email, name, updated_at) VALUES
+		   ('old-sub', 'same@example.org', 'Old', NOW() - INTERVAL '1 day'),
+		   ('new-sub', 'same@example.org', 'New', NOW())`,
+	}
+	for _, q := range setup {
+		if _, err := d.Pool.Exec(ctx, q); err != nil {
+			t.Fatal(q, err)
+		}
+	}
+	m := meta("old-sub")
+	m.UserEmail = "same@example.org"
+	id := uuid.NewString()
+	if err := d.InsertReview(ctx, id, m, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Migrate(ctx); err != nil {
+		t.Fatalf("migrate with duplicate emails: %v", err)
+	}
+	var users int
+	var owner string
+	if err := d.Pool.QueryRow(ctx, `SELECT count(*) FROM users WHERE email = 'same@example.org'`).Scan(&users); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Pool.QueryRow(ctx, `SELECT user_id FROM reviews WHERE id = $1`, id).Scan(&owner); err != nil {
+		t.Fatal(err)
+	}
+	if users != 1 || owner != "new-sub" {
+		t.Fatalf("got %d users, owner %q", users, owner)
+	}
+}
