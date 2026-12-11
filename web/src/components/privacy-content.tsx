@@ -235,11 +235,11 @@ function PrivacyDE() {
         <thead><tr><th>Datenart</th><th>Speicherdauer</th></tr></thead>
         <tbody>
           <tr><td>Nutzerdaten (Name, E-Mail, Rolle)</td><td>Dauer der aktiven Nutzung; auf Antrag oder nach Feststellung des Wegfalls der Nutzungsberechtigung löschbar, sofern keine gesetzlichen Aufbewahrungsfristen entgegenstehen</td></tr>
-          <tr><td>Authentifizierungsdaten (JWT-Session-Cookie)</td><td>Maximal 8 Stunden; wird beim Abmelden oder nach Ablauf der Sitzung gelöscht</td></tr>
+          <tr><td>Authentifizierungsdaten (Sitzungscookie und verschlüsselte serverseitige Sitzung)</td><td>Maximal 8 Stunden; wird beim Abmelden gelöscht, nach Ablauf der Sitzung spätestens nach einem Tag</td></tr>
           <tr><td>Sitzungsdaten (In-Memory SSE)</td><td>Maximal 1 Stunde nach letzter Aktivität</td></tr>
           <tr><td>Rate-Limiting-Daten (In-Memory)</td><td>Maximal 1 Stunde (gleitendes Zeitfenster)</td></tr>
-          <tr><td>Hochgeladene PDF-Dokumente</td><td>Bis zur Löschung durch die nutzende Person oder die Administration</td></tr>
-          <tr><td>Review-Ergebnisse, Annotationen, Kommentare und Diskussionen</td><td>Bis zur Löschung durch die nutzende Person oder die Administration</td></tr>
+          <tr><td>Hochgeladene PDF-Dokumente</td><td>Höchstens 24 Stunden nach dem Hochladen; danach automatisch gelöscht</td></tr>
+          <tr><td>Review-Ergebnisse, Annotationen, Kommentare und Diskussionen</td><td>Bis zur Löschung durch die nutzende Person oder die Administration, spätestens 1 Jahr nach der letzten Änderung</td></tr>
           <tr><td>Leistungsmetriken</td><td>Lebensdauer des zugehörigen Reviews</td></tr>
           <tr><td>Audit-Log-Einträge</td><td>Lebensdauer des zugehörigen Reviews</td></tr>
           <tr><td>Gerenderte Seitenbilder (PNG)</td><td>Temporär während der Analyse; werden nach Abschluss der Analyse gelöscht</td></tr>
@@ -253,7 +253,7 @@ function PrivacyDE() {
       <h3>8.1 Cookies</h3>
       <p>Diese Anwendung verwendet ausschließlich <strong>technisch notwendige Cookies</strong>:</p>
       <ul>
-        <li><strong>Sitzungscookie (Session-Token):</strong> Enthält ein JWT-Token zur Authentifizierung. Gültig für maximal 8 Stunden bzw. bis zum Abmelden. Ist für die Funktion der Anwendung zwingend erforderlich.</li>
+        <li><strong>Sitzungscookie (Session-Token):</strong> Enthält eine zufällige Sitzungskennung; die Sitzungsdaten liegen verschlüsselt auf dem Server. Gültig für maximal 8 Stunden bzw. bis zum Abmelden. Ist für die Funktion der Anwendung zwingend erforderlich.</li>
       </ul>
       <p>Es werden <strong>keine</strong> Analyse-, Tracking- oder Werbe-Cookies verwendet. Es werden <strong>keine</strong> Drittanbieter-Skripte eingebunden.</p>
       <p><strong>Rechtsgrundlage:</strong> Art.&nbsp;6 Abs.&nbsp;1 UAbs.&nbsp;1 Buchst.&nbsp;e DSGVO i.&nbsp;V.&nbsp;m. Art.&nbsp;4 Abs.&nbsp;1 BayDSG. Technisch notwendige Cookies sind zur Bereitstellung des Dienstes erforderlich und bedürfen keiner Einwilligung gemäß &sect;&nbsp;25 Abs.&nbsp;2 Nr.&nbsp;2 TDDDG.</p>
@@ -308,7 +308,7 @@ function PrivacyDE() {
         <li>Die Kommunikation mit dieser Anwendung erfolgt ausschließlich über verschlüsselte Verbindungen (HTTPS/TLS). Die TLS-Zertifikate werden automatisiert über{" "}<a href="https://letsencrypt.org/" target="_blank" rel="noopener noreferrer">Let&apos;s Encrypt</a>{" "}bezogen und regelmäßig erneuert.</li>
         <li>Die Infrastruktur wird innerhalb des TUM-Netzwerks auf einem Kubernetes-Cluster betrieben.</li>
         <li>Der Zugang zur Datenbank (PostgreSQL) und zu den gespeicherten Dokumenten ist auf die Anwendung beschränkt und nicht öffentlich zugänglich.</li>
-        <li>Die Authentifizierung erfolgt über das bewährte Keycloak-SSO der TUM mit JWT-basierter Sitzungsverwaltung.</li>
+        <li>Die Authentifizierung erfolgt über das bewährte Keycloak-SSO der TUM mit serverseitiger, verschlüsselter Sitzungsverwaltung.</li>
         <li>Share-Links können mit Ablaufdatum und optionalem Passwortschutz versehen werden. Passwörter werden nur als kryptographischer Hash gespeichert.</li>
         <li>Bei Löschung eines einzelnen Reviews wird dieses in der Anwendung nicht mehr angezeigt und bei regulären Datenbankabrufen nicht mehr berücksichtigt. Soweit technisch zunächst eine Markierung als gelöscht (Soft-Delete) erfolgt, ist der Zugriff auf besonders berechtigte Administrierende mit berechtigtem Anlass beschränkt. Die endgültige Löschung erfolgt nach Maßgabe des technischen Löschkonzepts und der Backup-Zyklen. Die Funktion &bdquo;Alle meine Daten löschen&ldquo; ist hiervon zu unterscheiden; sie entfernt das Benutzerkonto und die zugehörigen Datenbankeinträge unwiderruflich aus der Datenbank, hochgeladene PDF-Dateien werden innerhalb von 24&nbsp;Stunden vom Server entfernt.</li>
       </ul>
@@ -318,7 +318,7 @@ function PrivacyDE() {
 
       <h2>15. Weitere Informationen</h2>
       <p>Für nähere Informationen zur Verarbeitung Ihrer Daten und zu Ihren Rechten können Sie uns unter den oben genannten Kontaktdaten der fachlich verantwortlichen Stelle erreichen.</p>
-      <p><em>Stand: 30. April 2026</em></p>
+      <p><em>Stand: 11. Dezember 2026</em></p>
     </main>
   );
 }
@@ -518,11 +518,11 @@ function PrivacyEN() {
         <thead><tr><th>Data Type</th><th>Retention Period</th></tr></thead>
         <tbody>
           <tr><td>User data (name, email, role)</td><td>Duration of active use; deletable upon request or upon determination that the eligibility for use has lapsed, unless statutory retention periods apply</td></tr>
-          <tr><td>Authentication data (JWT session cookie)</td><td>Maximum 8 hours; deleted on logout or session expiry</td></tr>
+          <tr><td>Authentication data (session cookie and encrypted server-side session)</td><td>Maximum 8 hours; deleted on logout, or at most one day after the session expires</td></tr>
           <tr><td>Session data (in-memory SSE)</td><td>Maximum 1 hour after last activity</td></tr>
           <tr><td>Rate limiting data (in-memory)</td><td>Maximum 1 hour (sliding window)</td></tr>
-          <tr><td>Uploaded PDF documents</td><td>Until deletion by the user or an administrator</td></tr>
-          <tr><td>Review results, annotations, comments, and discussions</td><td>Until deletion by the user or an administrator</td></tr>
+          <tr><td>Uploaded PDF documents</td><td>At most 24 hours after upload; then deleted automatically</td></tr>
+          <tr><td>Review results, annotations, comments, and discussions</td><td>Until deletion by the user or an administrator, at the latest 1 year after the last change</td></tr>
           <tr><td>Performance metrics</td><td>Lifetime of the associated review</td></tr>
           <tr><td>Audit log entries</td><td>Lifetime of the associated review</td></tr>
           <tr><td>Rendered page images (PNG)</td><td>Temporary during analysis; deleted upon completion of the analysis</td></tr>
@@ -536,7 +536,7 @@ function PrivacyEN() {
       <h3>8.1 Cookies</h3>
       <p>This application uses only <strong>strictly necessary cookies</strong>:</p>
       <ul>
-        <li><strong>Session cookie (session token):</strong> Contains a JWT token for authentication. Valid for a maximum of 8 hours or until logout. Required for the application to function.</li>
+        <li><strong>Session cookie (session token):</strong> Contains a random session ID; the session data is stored encrypted on the server. Valid for a maximum of 8 hours or until logout. Required for the application to function.</li>
       </ul>
       <p><strong>No</strong> analytics, tracking, or advertising cookies are used. <strong>No</strong> third-party scripts are included.</p>
       <p><strong>Legal basis:</strong> Art.&nbsp;6(1)(e) GDPR in conjunction with Art.&nbsp;4(1) BayDSG. Technically necessary cookies are required for providing the service and do not require consent pursuant to &sect;&nbsp;25(2)(2) TDDDG.</p>
@@ -591,7 +591,7 @@ function PrivacyEN() {
         <li>All communication with this application is exclusively via encrypted connections (HTTPS/TLS). TLS certificates are automatically obtained via{" "}<a href="https://letsencrypt.org/" target="_blank" rel="noopener noreferrer">Let&apos;s Encrypt</a>{" "}and regularly renewed.</li>
         <li>The infrastructure is operated within TUM&apos;s network on a Kubernetes cluster.</li>
         <li>Access to the database (PostgreSQL) and stored documents is restricted to the application and is not publicly accessible.</li>
-        <li>Authentication is provided via TUM&apos;s established Keycloak SSO with JWT-based session management.</li>
+        <li>Authentication is provided via TUM&apos;s established Keycloak SSO with encrypted server-side session management.</li>
         <li>Share links can be configured with an expiration date and optional password protection. Passwords are stored only as cryptographic hashes.</li>
         <li>When an individual review is deleted, it is no longer displayed in the application and no longer considered in regular database queries. Where technically a soft-delete marking is initially applied, access is restricted to specifically authorised administrators with a legitimate reason. Final deletion takes place in accordance with the technical deletion concept and the backup cycles. The &ldquo;Delete all my data&rdquo; function is to be distinguished from this; it irrevocably removes the user account and associated database entries from the database, and uploaded PDF files are removed from the server within 24&nbsp;hours.</li>
       </ul>
@@ -601,7 +601,7 @@ function PrivacyEN() {
 
       <h2>15. Further Information</h2>
       <p>For further information about the processing of your data and your rights, you may contact us using the contact details of the responsible department listed above.</p>
-      <p><em>Last updated: 30 April 2026</em></p>
+      <p><em>Last updated: 11 December 2026</em></p>
     </main>
   );
 }
