@@ -5,6 +5,7 @@ package sessions
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sort"
 	"strconv"
 	"sync"
@@ -14,10 +15,12 @@ import (
 )
 
 const (
-	sessionTTL          = time.Hour
 	completedSessionTTL = 10 * time.Minute
 	maxSessions         = 50
 )
+
+// ErrBusy is returned when maxSessions reviews are active at the same time.
+var ErrBusy = errors.New("too many reviews are running")
 
 var transientEvents = map[string]bool{"check-thinking": true, "merge-thinking": true, "check-tokens": true, "merge-tokens": true}
 
@@ -102,14 +105,15 @@ type Session struct {
 	Options
 	CreatedAt time.Time
 
-	mu     sync.Mutex
-	status string
-	events []Event
-	subs   map[*Subscriber]bool
-	cancel context.CancelFunc
+	mu         sync.Mutex
+	status     string // running, finishing (result being saved), done, error
+	finishedAt time.Time
+	events     []Event
+	subs       map[*Subscriber]bool
+	cancel     context.CancelFunc
 }
 
-// Status returns running, done or error.
+// Status returns running, finishing, done or error.
 func (s *Session) Status() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -141,19 +145,30 @@ func New(ctx context.Context) *Store {
 	return st
 }
 
+// active reports running or finishing: the worker has not ended yet.
+func active(status string) bool { return status == "running" || status == "finishing" }
+
+// cleanup removes finished sessions some minutes after they ended. Active
+// sessions stay until their worker ends (the pipeline has its own timeout).
 func (st *Store) cleanup() {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	now := st.now()
 	for id, s := range st.sessions {
-		ttl := completedSessionTTL
-		if s.Status() == "running" {
-			ttl = sessionTTL
-		}
-		if now.Sub(s.CreatedAt) > ttl {
+		s.mu.Lock()
+		expired := !active(s.status) && now.Sub(s.finishedAt) > completedSessionTTL
+		s.mu.Unlock()
+		if expired {
 			st.removeLocked(id)
 		}
 	}
+}
+
+// Remove deletes a session and ends its open streams (account erasure).
+func (st *Store) Remove(id string) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.removeLocked(id)
 }
 
 // removeLocked deletes a session and ends its open streams.
@@ -171,42 +186,48 @@ func (st *Store) removeLocked(id string) {
 	delete(st.sessions, id)
 }
 
-// evictIfNeeded removes the oldest finished session at the cap. Running
-// sessions are never evicted (their pipelines still send events).
-func (st *Store) evictIfNeeded() {
+// makeRoomLocked removes the oldest finished session at the cap. Active
+// sessions are never evicted (their pipelines still send events); when all
+// are active it returns ErrBusy.
+func (st *Store) makeRoomLocked() error {
 	if len(st.sessions) < maxSessions {
-		return
+		return nil
 	}
 	var oldest *Session
 	for _, s := range st.sessions {
-		if s.Status() == "running" {
+		if active(s.Status()) {
 			continue
 		}
 		if oldest == nil || s.CreatedAt.Before(oldest.CreatedAt) {
 			oldest = s
 		}
 	}
-	if oldest != nil {
-		st.removeLocked(oldest.ID)
+	if oldest == nil {
+		return ErrBusy
 	}
+	st.removeLocked(oldest.ID)
+	return nil
 }
 
 func (st *Store) build(id string, o Options) *Session {
 	return &Session{ID: id, Options: o, CreatedAt: st.now(), status: "running", subs: map[*Subscriber]bool{}}
 }
 
-// Create makes a new running session and returns its id.
-func (st *Store) Create(o Options) string {
+// Create makes a new running session and returns its id, or ErrBusy.
+func (st *Store) Create(o Options) (string, error) {
 	id := uuid.NewString()
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	st.evictIfNeeded()
+	if err := st.makeRoomLocked(); err != nil {
+		return "", err
+	}
 	st.sessions[id] = st.build(id, o)
-	return id
+	return id, nil
 }
 
-// CreateWithID replaces a session (retry). Old subscribers get a "retry" event.
-func (st *Store) CreateWithID(id string, o Options) {
+// CreateWithID replaces a finished session (retry). Old subscribers get a
+// "retry" event. It returns ErrBusy at the cap.
+func (st *Store) CreateWithID(id string, o Options) error {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if old := st.sessions[id]; old != nil {
@@ -219,8 +240,11 @@ func (st *Store) CreateWithID(id string, o Options) {
 		old.mu.Unlock()
 		delete(st.sessions, id)
 	}
-	st.evictIfNeeded()
+	if err := st.makeRoomLocked(); err != nil {
+		return err
+	}
 	st.sessions[id] = st.build(id, o)
+	return nil
 }
 
 // Get returns a session or nil.
@@ -254,12 +278,18 @@ func (st *Store) SetCancel(id string, cancel context.CancelFunc) {
 // Cancel ends a running session with an error event and aborts its pipeline.
 // It reports false when the session already finished (the other side won).
 func (st *Store) Cancel(id, reason string) bool {
-	s := st.Get(id)
-	if s == nil {
-		return false
-	}
 	if !st.Finish(id, "error", -1, NamedEvent{"error", map[string]any{"error": reason}}) {
 		return false
+	}
+	st.Abort(id)
+	return true
+}
+
+// Abort stops the session's pipeline without emitting anything.
+func (st *Store) Abort(id string) {
+	s := st.Get(id)
+	if s == nil {
+		return
 	}
 	s.mu.Lock()
 	c := s.cancel
@@ -267,7 +297,6 @@ func (st *Store) Cancel(id, reason string) bool {
 	if c != nil {
 		c()
 	}
-	return true
 }
 
 // NamedEvent is an event for Finish.
@@ -276,10 +305,12 @@ type NamedEvent struct {
 	Data any
 }
 
-// Finish atomically emits the final events and moves a running session to
-// status. Only the first caller wins; it returns false for every later one,
-// and when expectedRetry >= 0 does not match the current attempt.
-func (st *Store) Finish(id, status string, expectedRetry int, events ...NamedEvent) bool {
+// Reserve claims the final transition of a running session: it moves to
+// "finishing", so no other caller can finish it and no more progress events are
+// stored. Only the first caller wins; it returns false for every later one, and
+// when expectedRetry >= 0 does not match the current attempt. The winner saves
+// the outcome and then calls Publish.
+func (st *Store) Reserve(id string, expectedRetry int) bool {
 	s := st.Get(id)
 	if s == nil {
 		return false
@@ -289,11 +320,35 @@ func (st *Store) Finish(id, status string, expectedRetry int, events ...NamedEve
 	if s.status != "running" || (expectedRetry >= 0 && s.RetryCount != expectedRetry) {
 		return false
 	}
+	s.status = "finishing"
+	return true
+}
+
+// Publish emits the final events of a reserved session and sets its status.
+func (st *Store) Publish(id, status string, events ...NamedEvent) {
+	s := st.Get(id)
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.status != "finishing" {
+		return
+	}
 	for _, e := range events {
 		st.emitLocked(s, e.Name, e.Data)
 	}
 	s.status = status
+	s.finishedAt = st.now()
 	s.pruneLocked()
+}
+
+// Finish is Reserve followed by Publish, for outcomes that need no saving.
+func (st *Store) Finish(id, status string, expectedRetry int, events ...NamedEvent) bool {
+	if !st.Reserve(id, expectedRetry) {
+		return false
+	}
+	st.Publish(id, status, events...)
 	return true
 }
 
@@ -413,7 +468,7 @@ func (st *Store) Subscribe(id string) (info SessionInfo, replay []Event, sub *Su
 	replay = append([]Event(nil), s.events...)
 	sub = newSubscriber()
 	s.subs[sub] = true
-	return info, replay, sub, s.status == "running", true
+	return info, replay, sub, active(s.status), true
 }
 
 // Unsubscribe removes a subscriber. The pipeline keeps running.
@@ -428,5 +483,5 @@ func (st *Store) Unsubscribe(id string, sub *Subscriber) {
 // Active reports whether a review has a running in-memory worker.
 func (st *Store) Active(id string) bool {
 	s := st.Get(id)
-	return s != nil && s.Status() == "running"
+	return s != nil && active(s.Status())
 }

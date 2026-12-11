@@ -183,9 +183,13 @@ func (d *DB) eraseTx(ctx context.Context, userID string) (*EraseResult, error) {
 	res.DeletedReviewCount = len(ids)
 	exec := func(sql string, args ...any) error { _, err := tx.Exec(ctx, sql, args...); return err }
 
+	// Reviews uploaded for a student move to the student. A run of such a
+	// review was stopped with the account, so it ends as cancelled.
 	if err := exec(`UPDATE reviews SET user_id = student_id,
 		user_email = COALESCE((SELECT email FROM users WHERE users.id = reviews.student_id), user_email),
 		user_name = COALESCE((SELECT name FROM users WHERE users.id = reviews.student_id), user_name),
+		status = CASE WHEN status = 'running' THEN 'error' ELSE status END,
+		error_message = CASE WHEN status = 'running' THEN 'Cancelled: the uploader deleted their account' ELSE error_message END,
 		supervisor_id = NULL, student_id = NULL, updated_at = NOW()
 		WHERE user_id = $1 AND student_id IS NOT NULL AND student_id != $1`, userID); err != nil {
 		return nil, err

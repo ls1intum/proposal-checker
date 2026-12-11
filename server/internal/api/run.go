@@ -83,7 +83,9 @@ func (s *Server) startRun(spec runSpec) {
 		}
 		if json.Unmarshal(p.Feedback, &fb) == nil && fb.Findings != nil {
 			opts.PrevFindings, opts.PrevAssessment, opts.PrevReviewID = fb.Findings, fb.Summary, p.ID
-			adj, err := s.DB.GetAdjudicationsForReview(context.Background(), p.ID)
+			actx, acancel := context.WithTimeout(s.BG, 10*time.Second)
+			adj, err := s.DB.GetAdjudicationsForReview(actx, p.ID)
+			acancel()
 			if err != nil {
 				slog.Error("failed to load adjudications", "error", err)
 			}
@@ -126,19 +128,24 @@ func (s *Server) startRun(spec runSpec) {
 			}
 		},
 		OnResult: func(fb *llm.MergedFeedback) {
-			// Only the winner of the final transition writes (a cancel may have won).
-			if !s.Sessions.Finish(spec.ID, "done", retry,
-				sessions.NamedEvent{Name: "result", Data: map[string]any{"feedback": fb}},
-				sessions.NamedEvent{Name: "done", Data: map[string]any{}}) {
+			// Only the winner of the final transition writes (a cancel or an
+			// account erasure may have won). The browser learns the outcome only
+			// after it is saved.
+			if !s.Sessions.Reserve(spec.ID, retry) {
 				return
 			}
-			metrics.ReviewsFinished.WithLabelValues("done").Inc()
 			wctx, wcancel := context.WithTimeout(bg, 30*time.Second)
 			defer wcancel()
 			if err := s.DB.CompleteReview(wctx, spec.ID, fb, spec.Meta, retry); err != nil {
 				slog.Error("DB complete failed", "review", spec.ID, "error", err)
+				metrics.ReviewsFinished.WithLabelValues("error").Inc()
+				s.Sessions.Publish(spec.ID, "error", sessions.NamedEvent{Name: "error", Data: map[string]any{"error": "The review could not be saved. Please retry it."}})
 				return
 			}
+			metrics.ReviewsFinished.WithLabelValues("done").Inc()
+			s.Sessions.Publish(spec.ID, "done",
+				sessions.NamedEvent{Name: "result", Data: map[string]any{"feedback": fb}},
+				sessions.NamedEvent{Name: "done", Data: map[string]any{}})
 			prev, err := s.DB.GetPreviousVersionReviewID(wctx, spec.ID)
 			if err == nil && prev != nil {
 				if _, err := s.DB.GenerateRevisionSummary(wctx, *prev, spec.ID); err != nil {
@@ -147,9 +154,10 @@ func (s *Server) startRun(spec runSpec) {
 			}
 		},
 		OnError: func(msg string) {
+			// The pipeline already logged a log-safe form of the cause; msg may
+			// quote model output, so it is not logged here.
 			clean := sanitizeError(msg)
-			slog.Error("review failed", "review", spec.ID, "error", msg)
-			if !s.Sessions.Finish(spec.ID, "error", retry, sessions.NamedEvent{Name: "error", Data: map[string]any{"error": clean}}) {
+			if !s.Sessions.Reserve(spec.ID, retry) {
 				return
 			}
 			metrics.ReviewsFinished.WithLabelValues("error").Inc()
@@ -158,6 +166,7 @@ func (s *Server) startRun(spec runSpec) {
 			if err := s.DB.FailReview(wctx, spec.ID, clean, spec.Meta, retry); err != nil {
 				slog.Error("DB fail failed", "review", spec.ID, "error", err)
 			}
+			s.Sessions.Publish(spec.ID, "error", sessions.NamedEvent{Name: "error", Data: map[string]any{"error": clean}})
 		},
 	}
 	send("step", map[string]any{"step": "upload", "status": "done"})
@@ -168,6 +177,12 @@ func (s *Server) startRun(spec runSpec) {
 		defer cancel()
 		pipeline.Run(ctx, spec.PDF, opts, cb)
 	}()
+}
+
+// busy answers 503 when the server runs as many reviews as it can hold.
+func busy(c *gin.Context) {
+	c.Header("Retry-After", "60")
+	jsonErr(c, 503, "Too many reviews are running. Please try again in a few minutes.")
 }
 
 func rateLimited(c *gin.Context, l *limits.Sliding, key string) bool {
@@ -370,9 +385,13 @@ func (s *Server) postReview(c *gin.Context) {
 	model := cfg.Model
 	meta := db.ReviewMeta{UserID: sess.User.ID, UserEmail: sess.User.Email, UserName: sess.User.Name, Provider: provider,
 		Model: &model, ReviewMode: mode, FileName: strPtr(fh.Filename), SupervisorID: strPtr(supervisorID), StudentID: strPtr(studentID)}
-	id := s.Sessions.Create(sessions.Options{UserID: sess.User.ID, UserEmail: sess.User.Email, UserName: sess.User.Name,
+	id, err := s.Sessions.Create(sessions.Options{UserID: sess.User.ID, UserEmail: sess.User.Email, UserName: sess.User.Name,
 		Provider: provider, Model: model, Mode: mode, SelectedGroups: resolved, FileName: fh.Filename,
 		SupervisorID: supervisorID, StudentID: studentID})
+	if err != nil {
+		busy(c)
+		return
+	}
 	slog.Info("review uploaded", "review", id, "kb", float64(len(data))/1024, "provider", provider, "model", model, "mode", mode, "groups", len(resolved))
 	var pdfPath *string
 	if p, err := s.Uploads.Save(id, data); err != nil {
@@ -381,7 +400,14 @@ func (s *Server) postReview(c *gin.Context) {
 		pdfPath = &p
 	}
 	if err := s.DB.InsertReview(ctx, id, meta, pdfPath, resolved, &hash); err != nil {
-		slog.Error("DB insert failed", "error", err)
+		// Terminal writes only update an existing row, so a run without its
+		// row would be lost: stop here.
+		s.Sessions.Cancel(id, "Failed to save the review")
+		if pdfPath != nil {
+			_ = s.Uploads.Delete(*pdfPath)
+		}
+		internal(c, "Failed to save the review", err)
+		return
 	}
 	audit(s, id, sess, "review.created", map[string]any{"provider": provider, "model": model, "mode": mode, "fileName": fh.Filename, "groups": len(resolved)})
 	s.startRun(runSpec{ID: id, Retry: 0, Meta: meta, Model: llm.NewModel(cfg, s.Env, s.HTTPClient), Mode: mode, Groups: selected, PDF: data})
@@ -460,15 +486,34 @@ func (s *Server) retryReview(c *gin.Context) {
 		fileName = *claimed.FileName
 	}
 	model := cfg.Model
-	s.Sessions.CreateWithID(r.ID, sessions.Options{UserID: claimed.UserID, UserEmail: claimed.UserEmail, UserName: claimed.UserName,
-		Provider: r.Provider, Model: model, Mode: mode, SelectedGroups: groups, FileName: fileName, RetryCount: claimed.RetryCount})
+	// Keep the student and supervisor of the review, so erasure and access
+	// checks during the run see them.
+	opts := sessions.Options{UserID: claimed.UserID, UserEmail: claimed.UserEmail, UserName: claimed.UserName,
+		Provider: r.Provider, Model: model, Mode: mode, SelectedGroups: groups, FileName: fileName, RetryCount: claimed.RetryCount}
+	if claimed.SupervisorID != nil {
+		opts.SupervisorID = *claimed.SupervisorID
+	}
+	if claimed.StudentID != nil {
+		opts.StudentID = *claimed.StudentID
+	}
+	if err := s.Sessions.CreateWithID(r.ID, opts); err != nil {
+		// The row is claimed as running; mark the attempt failed so it can be retried later.
+		fctx, fcancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer fcancel()
+		_ = s.DB.FailReview(fctx, r.ID, "Too many reviews are running. Please retry later.", db.ReviewMeta{UserID: claimed.UserID,
+			SupervisorID: claimed.SupervisorID, StudentID: claimed.StudentID}, claimed.RetryCount)
+		busy(c)
+		return
+	}
 	meta := db.ReviewMeta{UserID: claimed.UserID, UserEmail: claimed.UserEmail, UserName: claimed.UserName, Provider: r.Provider,
-		Model: &model, ReviewMode: mode, FileName: claimed.FileName}
+		Model: &model, ReviewMode: mode, FileName: claimed.FileName, SupervisorID: claimed.SupervisorID, StudentID: claimed.StudentID}
 	slog.Info("retrying review", "review", r.ID, "attempt", claimed.RetryCount, "provider", r.Provider, "model", model)
 	audit(s, r.ID, sess, "review.retried", map[string]any{"retryCount": claimed.RetryCount, "provider": r.Provider, "model": model, "mode": mode})
 	var prev *db.ReviewRow
 	if pid, err := s.DB.GetPreviousVersionReviewID(ctx, r.ID); err == nil && pid != nil {
-		if pr, err := s.DB.GetReviewByID(ctx, *pid); err == nil && pr != nil && pr.Status == "done" && hasFeedback(pr) {
+		// Only a previous version that every reader of this review may read
+		// (versions linked across students must not leak findings).
+		if pr, err := s.DB.GetReviewByID(ctx, *pid); err == nil && pr != nil && pr.Status == "done" && hasFeedback(pr) && readersCovered(claimed, pr) {
 			prev = pr
 		}
 	}
@@ -589,9 +634,14 @@ func (s *Server) postVersion(c *gin.Context) {
 	if parent.StudentID != nil {
 		opts.StudentID = *parent.StudentID
 	}
-	id := s.Sessions.Create(opts)
+	id, err := s.Sessions.Create(opts)
+	if err != nil {
+		busy(c)
+		return
+	}
 	p, err := s.Uploads.Save(id, data)
 	if err != nil {
+		s.Sessions.Cancel(id, "Failed to save uploaded file")
 		slog.Error("PDF save failed", "error", err)
 		jsonErr(c, 500, "Failed to save uploaded file")
 		return
@@ -633,18 +683,22 @@ func (s *Server) cancelReview(c *gin.Context) {
 		jsonErr(c, 403, "Forbidden")
 		return
 	}
-	if !s.Sessions.Cancel(id, "Cancelled by user") {
+	if !s.Sessions.Reserve(id, rs.RetryCount) {
 		jsonErr(c, 409, "Review already finished")
 		return
 	}
+	s.Sessions.Abort(id)
 	model := rs.Model
 	meta := db.ReviewMeta{UserID: rs.UserID, UserEmail: rs.UserEmail, UserName: rs.UserName, Provider: rs.Provider, Model: strPtr(model),
 		ReviewMode: rs.Mode, FileName: strPtr(rs.FileName), SupervisorID: strPtr(rs.SupervisorID), StudentID: strPtr(rs.StudentID)}
-	go func() {
-		if err := s.DB.FailReview(context.WithoutCancel(s.BG), id, "Cancelled by user", meta, rs.RetryCount); err != nil {
-			slog.Error("cancel: failReview failed", "error", err)
-		}
-	}()
+	fctx, fcancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), 15*time.Second)
+	defer fcancel()
+	err := s.DB.FailReview(fctx, id, "Cancelled by user", meta, rs.RetryCount)
+	s.Sessions.Publish(id, "error", sessions.NamedEvent{Name: "error", Data: map[string]any{"error": "Cancelled by user"}})
+	if err != nil {
+		internal(c, "The review was stopped, but its status could not be saved", err)
+		return
+	}
 	audit(s, id, sess, "review.cancelled", map[string]any{})
 	writeJSON(c, 200, gin.H{"ok": true})
 }

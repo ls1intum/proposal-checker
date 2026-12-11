@@ -45,10 +45,12 @@ func (s *Server) deleteAccount(c *gin.Context) {
 		}
 	}
 	audit(s, "00000000-0000-0000-0000-000000000000", sess, "account.erased", map[string]any{"userName": sess.User.Name})
-	// Stop this user's running reviews first, so a late result cannot write them back.
+	// Stop this user's running reviews first, so a late result cannot write
+	// them back, and drop their in-memory streams (they replay the results).
 	for _, rs := range s.Sessions.All() {
 		if rs.UserID == sess.User.ID || rs.StudentID == sess.User.ID {
 			s.Sessions.Cancel(rs.ID, "Account deleted")
+			s.Sessions.Remove(rs.ID)
 		}
 	}
 	res, err := s.DB.EraseAllUserData(ctx, sess.User.ID)

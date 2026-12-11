@@ -232,3 +232,28 @@ func TestBaselineMergesDuplicateEmails(t *testing.T) {
 		t.Fatalf("got %d users, owner %q", users, owner)
 	}
 }
+
+// A result that arrives after the review was deleted (account erasure) must
+// not create it again.
+func TestTerminalWriteDoesNotRecreateDeletedReview(t *testing.T) {
+	d := testDB(t)
+	ctx := context.Background()
+	id := uuid.NewString()
+	m := meta("owner")
+	if err := d.InsertReview(ctx, id, m, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Pool.Exec(ctx, `DELETE FROM reviews WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.CompleteReview(ctx, id, map[string]any{"findings": []any{}}, m, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.FailReview(ctx, id, "late", m, 0); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := d.Pool.QueryRow(ctx, `SELECT count(*) FROM reviews WHERE id = $1`, id).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("deleted review written back: count %d, err %v", n, err)
+	}
+}

@@ -134,10 +134,11 @@ func (d *DB) InsertReview(ctx context.Context, id string, m ReviewMeta, pdfPath 
 	return err
 }
 
-// finishReview writes a terminal state. The update applies only while the
-// stored row is still the same running attempt (status 'running' and the
-// given retry_count), so late results of a cancelled or superseded attempt
-// cannot overwrite newer state. If the initial insert was lost, it inserts.
+// finishReview writes a terminal state. It only updates the existing row, and
+// only while it is still the same running attempt (status 'running' and the
+// given retry_count): late results of a cancelled or superseded attempt cannot
+// overwrite newer state, and a review deleted by account erasure is never
+// written back.
 func (d *DB) finishReview(ctx context.Context, id, status string, feedback any, errMsg *string, m ReviewMeta, retryCount int) error {
 	if IsErased(m.UserID) || (m.StudentID != nil && IsErased(*m.StudentID)) {
 		return nil
@@ -150,23 +151,14 @@ func (d *DB) finishReview(ctx context.Context, id, status string, feedback any, 
 		}
 		fb = string(b)
 	}
-	provider := m.Provider
-	if provider == "" {
-		provider = "cloud"
-	}
-	mode := m.ReviewMode
-	if mode == "" {
-		mode = "proposal"
-	}
 	setClause := `status = 'done', feedback = $2, error_message = NULL`
+	args := []any{id, fb, retryCount}
 	if status == "error" {
-		setClause = `status = 'error', error_message = $12, feedback = NULL`
+		setClause = `status = 'error', error_message = $2, feedback = NULL`
+		args = []any{id, errMsg, retryCount}
 	}
-	tag, err := d.Pool.Exec(ctx, `INSERT INTO reviews (id, user_id, user_email, user_name, provider, model, review_mode, status, feedback, error_message, file_name, completed_at, updated_at, supervisor_id, student_id)
-		VALUES ($1, $3, $4, $5, $6, $11, $8, $13, $2, $12, $7, NOW(), NOW(), $9, $10)
-		ON CONFLICT (id) DO UPDATE SET `+setClause+`, completed_at = NOW(), updated_at = NOW()
-		WHERE reviews.id = $1 AND reviews.status = 'running' AND reviews.retry_count = $14`,
-		id, fb, m.UserID, m.UserEmail, m.UserName, provider, m.FileName, mode, m.SupervisorID, m.StudentID, m.Model, errMsg, status, retryCount)
+	tag, err := d.Pool.Exec(ctx, `UPDATE reviews SET `+setClause+`, completed_at = NOW(), updated_at = NOW()
+		WHERE id = $1 AND status = 'running' AND retry_count = $3`, args...)
 	if err != nil {
 		return err
 	}
