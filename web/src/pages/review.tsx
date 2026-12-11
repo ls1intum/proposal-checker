@@ -35,12 +35,12 @@ import { VersionComparison } from "@/components/version-comparison";
 export default function ReviewPage() {
   const { id = "" } = useParams<{ id: string }>();
   const { state, notFound, markError } = useReviewStream(id);
-  const { review, loading: dbLoading, error: dbError } = useCompletedReview(id, notFound);
-  const [cancelInFlight, setCancelInFlight] = useState(false);
-
   const isRunning = state.status === "running";
   const hasResult = !!state.result;
   const hasError = state.status === "error";
+  // Also loaded after a live error: the stored review says whether this user may retry.
+  const { review, loading: dbLoading, error: dbError } = useCompletedReview(id, notFound || hasError);
+  const [cancelInFlight, setCancelInFlight] = useState(false);
 
   const handleCancel = useCallback(async () => {
     if (cancelInFlight) return;
@@ -142,7 +142,7 @@ export default function ReviewPage() {
 
       {hasError && (
         <StatusCard variant="error" title="Review Failed" message={state.error!}>
-          <RetryButton reviewId={id} />
+          {review?.canRetry && <RetryButton reviewId={id} />}
         </StatusCard>
       )}
     </PageShell>
