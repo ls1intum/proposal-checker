@@ -152,7 +152,9 @@ func TestCancel(t *testing.T) {
 	st := newTestStore()
 	id := mustCreate(t, st, Options{})
 	cancelled := false
-	st.SetCancel(id, func() { cancelled = true })
+	if !st.SetCancel(id, 0, func() { cancelled = true }) {
+		t.Fatal("SetCancel refused a running session")
+	}
 	if !st.Cancel(id, "Review cancelled") {
 		t.Fatal("Cancel returned false")
 	}
@@ -277,5 +279,23 @@ func TestCleanupKeepsActiveSessions(t *testing.T) {
 	}
 	if st.Get(finished) != nil {
 		t.Fatal("cleanup kept a finished session")
+	}
+}
+
+// The pipeline must not start for a session that was cancelled or removed
+// (account erasure) after it was created, or for another attempt.
+func TestSetCancelRefusesEndedSessions(t *testing.T) {
+	st := newTestStore()
+	noop := func() {}
+	cancelled := mustCreate(t, st, Options{})
+	st.Cancel(cancelled, "Cancelled by user")
+	removed := mustCreate(t, st, Options{})
+	st.Remove(removed)
+	other := mustCreate(t, st, Options{RetryCount: 2})
+	if st.SetCancel(cancelled, 0, noop) || st.SetCancel(removed, 0, noop) || st.SetCancel(other, 1, noop) {
+		t.Fatal("SetCancel accepted an ended, removed or other attempt")
+	}
+	if !st.SetCancel(other, 2, noop) {
+		t.Fatal("SetCancel refused the current attempt")
 	}
 }

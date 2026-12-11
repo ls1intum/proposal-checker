@@ -267,12 +267,21 @@ func (st *Store) All() []*Session {
 }
 
 // SetCancel stores the function that aborts the running pipeline.
-func (st *Store) SetCancel(id string, cancel context.CancelFunc) {
-	if s := st.Get(id); s != nil {
-		s.mu.Lock()
-		s.cancel = cancel
-		s.mu.Unlock()
+// It reports false, and stores nothing, when the session is gone (account
+// erasure), already ended (cancelled) or belongs to another attempt: the caller
+// must not start the pipeline then.
+func (st *Store) SetCancel(id string, expectedRetry int, cancel context.CancelFunc) bool {
+	s := st.Get(id)
+	if s == nil {
+		return false
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.status != "running" || s.RetryCount != expectedRetry {
+		return false
+	}
+	s.cancel = cancel
+	return true
 }
 
 // Cancel ends a running session with an error event and aborts its pipeline.

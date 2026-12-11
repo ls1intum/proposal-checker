@@ -47,9 +47,14 @@ type runSpec struct {
 
 // startRun launches the pipeline in the background and wires its events to the
 // session store and the database (shared by upload, retry and new version).
-func (s *Server) startRun(spec runSpec) {
+// It returns false without starting anything when the session was cancelled
+// or removed (account erasure) since it was created.
+func (s *Server) startRun(spec runSpec) bool {
 	ctx, cancel := context.WithCancel(s.BG)
-	s.Sessions.SetCancel(spec.ID, cancel)
+	if !s.Sessions.SetCancel(spec.ID, spec.Retry, cancel) {
+		cancel()
+		return false
+	}
 	retry := spec.Retry
 	send := func(event string, data any) { s.Sessions.Emit(spec.ID, event, data, retry) }
 	var mu sync.Mutex
@@ -183,6 +188,7 @@ func (s *Server) startRun(spec runSpec) {
 		defer cancel()
 		pipeline.Run(ctx, spec.PDF, opts, cb)
 	}()
+	return true
 }
 
 // sessionMeta rebuilds the review fields of a run from its session.
@@ -426,7 +432,10 @@ func (s *Server) postReview(c *gin.Context) {
 		return
 	}
 	audit(s, id, sess, "review.created", map[string]any{"provider": provider, "model": model, "mode": mode, "fileName": fh.Filename, "groups": len(resolved)})
-	s.startRun(runSpec{ID: id, Retry: 0, Meta: meta, Model: llm.NewModel(cfg, s.Env, s.HTTPClient), Mode: mode, Groups: selected, PDF: data})
+	if !s.startRun(runSpec{ID: id, Retry: 0, Meta: meta, Model: llm.NewModel(cfg, s.Env, s.HTTPClient), Mode: mode, Groups: selected, PDF: data}) {
+		jsonErr(c, 409, "The review was stopped before it started")
+		return
+	}
 	writeJSON(c, 202, gin.H{"id": id})
 }
 
@@ -546,8 +555,11 @@ func (s *Server) retryReview(c *gin.Context) {
 			prev = pr
 		}
 	}
-	s.startRun(runSpec{ID: r.ID, Retry: claimed.RetryCount, Meta: meta, Model: llm.NewModel(cfg, s.Env, s.HTTPClient), Mode: mode,
-		Groups: groups, PDF: data, PrevReview: prev})
+	if !s.startRun(runSpec{ID: r.ID, Retry: claimed.RetryCount, Meta: meta, Model: llm.NewModel(cfg, s.Env, s.HTTPClient), Mode: mode,
+		Groups: groups, PDF: data, PrevReview: prev}) {
+		jsonErr(c, 409, "The review was stopped before it started")
+		return
+	}
 	writeJSON(c, 202, gin.H{"id": r.ID})
 }
 
@@ -688,7 +700,10 @@ func (s *Server) postVersion(c *gin.Context) {
 		return
 	}
 	audit(s, id, sess, "review.version_created", map[string]any{"parentReviewId": parentID, "provider": provider, "model": model, "mode": mode, "fileName": fh.Filename})
-	s.startRun(runSpec{ID: id, Retry: 0, Meta: meta, Model: llm.NewModel(cfg, s.Env, s.HTTPClient), Mode: mode, Groups: groups, PDF: data, PrevReview: parent})
+	if !s.startRun(runSpec{ID: id, Retry: 0, Meta: meta, Model: llm.NewModel(cfg, s.Env, s.HTTPClient), Mode: mode, Groups: groups, PDF: data, PrevReview: parent}) {
+		jsonErr(c, 409, "The review was stopped before it started")
+		return
+	}
 	writeJSON(c, 202, gin.H{"id": id})
 }
 
