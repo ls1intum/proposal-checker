@@ -1,0 +1,195 @@
+package db
+
+import (
+	"context"
+	"errors"
+	"net/url"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+// testDB creates a fresh database on TEST_DATABASE_URL, migrates it and drops
+// it after the test. Tests are skipped when the variable is not set.
+func testDB(t *testing.T) *DB {
+	t.Helper()
+	base := os.Getenv("TEST_DATABASE_URL")
+	if base == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	admin, err := pgx.Connect(ctx, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := "pc_test_" + uuid.NewString()[:8]
+	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
+		t.Fatal(err)
+	}
+	u, _ := url.Parse(base)
+	u.Path = "/" + name
+	d, err := Open(ctx, u.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		d.Close()
+		_, _ = admin.Exec(context.Background(), "DROP DATABASE "+name+" WITH (FORCE)")
+		_ = admin.Close(context.Background())
+	})
+	if err := d.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func meta(user string) ReviewMeta {
+	return ReviewMeta{UserID: user, UserEmail: user + "@example.org", UserName: user, Provider: "logos-local", ReviewMode: "proposal"}
+}
+
+func status(t *testing.T, d *DB, id string) string {
+	t.Helper()
+	var s string
+	if err := d.Pool.QueryRow(context.Background(), "SELECT status FROM reviews WHERE id = $1", id).Scan(&s); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestMigrateIsIdempotent(t *testing.T) {
+	d := testDB(t)
+	if err := d.Migrate(context.Background()); err != nil {
+		t.Fatalf("second migrate: %v", err)
+	}
+	var n int
+	if err := d.Pool.QueryRow(context.Background(), `SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_name='reviews'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("reviews table missing: %v %d", err, n)
+	}
+}
+
+func TestTerminalWriteGuard(t *testing.T) {
+	d := testDB(t)
+	ctx := context.Background()
+	id := uuid.NewString()
+	if err := d.InsertReview(ctx, id, meta("u1"), nil, []string{"structure"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	// A result of another attempt (retry_count 1) must not finish attempt 0.
+	if err := d.CompleteReview(ctx, id, map[string]any{"findings": []any{}}, meta("u1"), 1); err != nil {
+		t.Fatal(err)
+	}
+	if s := status(t, d, id); s != "running" {
+		t.Fatalf("status after stale write = %s, want running", s)
+	}
+	if err := d.CompleteReview(ctx, id, map[string]any{"findings": []any{}}, meta("u1"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if s := status(t, d, id); s != "done" {
+		t.Fatalf("status = %s, want done", s)
+	}
+	// A late failure (for example a cancelled run) must not overwrite the result.
+	if err := d.FailReview(ctx, id, "late", meta("u1"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if s := status(t, d, id); s != "done" {
+		t.Fatalf("status after late failure = %s, want done", s)
+	}
+}
+
+func TestVersionedReviews(t *testing.T) {
+	d := testDB(t)
+	ctx := context.Background()
+	parent := uuid.NewString()
+	if err := d.InsertReview(ctx, parent, meta("u1"), nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	child := uuid.NewString()
+	if _, _, err := d.CreateVersionedReview(ctx, parent, child, meta("u1"), nil, nil, nil); !errors.Is(err, ErrParentNotDone) {
+		t.Fatalf("versioning a running review: err = %v, want ErrParentNotDone", err)
+	}
+	if err := d.CompleteReview(ctx, parent, map[string]any{"findings": []any{}}, meta("u1"), 0); err != nil {
+		t.Fatal(err)
+	}
+	ver, group, err := d.CreateVersionedReview(ctx, parent, child, meta("u1"), nil, nil, nil)
+	if err != nil || ver != 2 || group == "" {
+		t.Fatalf("CreateVersionedReview = %d, %q, %v", ver, group, err)
+	}
+	if _, _, err := d.CreateVersionedReview(ctx, parent, uuid.NewString(), meta("u1"), nil, nil, nil); !errors.Is(err, ErrParentNotLatest) {
+		t.Fatalf("versioning an older version: err = %v, want ErrParentNotLatest", err)
+	}
+	if _, _, err := d.CreateVersionedReview(ctx, uuid.NewString(), uuid.NewString(), meta("u1"), nil, nil, nil); !errors.Is(err, ErrParentNotFound) {
+		t.Fatalf("unknown parent: err = %v, want ErrParentNotFound", err)
+	}
+	prev, err := d.GetPreviousVersionReviewID(ctx, child)
+	if err != nil || prev == nil || *prev != parent {
+		t.Fatalf("previous version = %v, %v", prev, err)
+	}
+	g, err := d.GetVersionGroup(ctx, child)
+	if err != nil || g == nil {
+		t.Fatalf("version group = %v, %v", g, err)
+	}
+}
+
+func TestRetentionPurge(t *testing.T) {
+	d := testDB(t)
+	ctx := context.Background()
+	old, fresh := uuid.NewString(), uuid.NewString()
+	pdf := "/data/uploads/" + old + ".pdf"
+	for _, id := range []string{old, fresh} {
+		p := &pdf
+		if id == fresh {
+			p = nil
+		}
+		if err := d.InsertReview(ctx, id, meta("u1"), p, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.CompleteReview(ctx, id, map[string]any{"findings": []any{}}, meta("u1"), 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Related rows that must go with the review.
+	uid := "u1"
+	d.LogAuditEvent(ctx, old, &uid, nil, "review.created", map[string]any{"x": 1}, nil)
+	if _, _, err := d.CreateVersionedReview(ctx, old, uuid.NewString(), meta("u1"), nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Pool.Exec(ctx, "UPDATE reviews SET updated_at = NOW() - INTERVAL '400 days' WHERE id = $1", old); err != nil {
+		t.Fatal(err)
+	}
+
+	cutoff := time.Now().AddDate(0, 0, -365)
+	ids, err := d.ExpiredReviewIDs(ctx, cutoff, 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ids) != 1 || ids[0] != old {
+		t.Fatalf("expired = %v, want [%s]", ids, old)
+	}
+	// Still older than the cutoff: deleted, PDF path returned.
+	path, deleted, err := d.PurgeReview(ctx, old, cutoff)
+	if err != nil || !deleted || path == nil || *path != pdf {
+		t.Fatalf("PurgeReview = %v, %v, %v", path, deleted, err)
+	}
+	var n int
+	for _, q := range []string{
+		"SELECT COUNT(*) FROM reviews WHERE id = $1",
+		"SELECT COUNT(*) FROM review_audit_log WHERE review_id = $1",
+		"SELECT COUNT(*) FROM review_versions WHERE review_id = $1",
+	} {
+		if err := d.Pool.QueryRow(ctx, q, old).Scan(&n); err != nil || n != 0 {
+			t.Fatalf("%s: count %d, err %v", q, n, err)
+		}
+	}
+	// A review changed after listing is kept.
+	_, deleted, err = d.PurgeReview(ctx, fresh, cutoff)
+	if err != nil || deleted {
+		t.Fatalf("fresh review purged: deleted=%v err=%v", deleted, err)
+	}
+	// Unknown ids are no error.
+	if _, deleted, err := d.PurgeReview(ctx, uuid.NewString(), cutoff); err != nil || deleted {
+		t.Fatalf("unknown id: deleted=%v err=%v", deleted, err)
+	}
+}

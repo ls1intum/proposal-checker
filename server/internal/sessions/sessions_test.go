@@ -1,0 +1,169 @@
+package sessions
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+	"time"
+)
+
+func newTestStore() *Store {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // no cleanup loop in tests
+	st := New(ctx)
+	t0 := time.UnixMilli(1_700_000_000_000)
+	st.now = func() time.Time { t0 = t0.Add(time.Millisecond); return t0 }
+	return st
+}
+
+func names(evs []Event) []string {
+	out := make([]string, len(evs))
+	for i, e := range evs {
+		out[i] = e.Name
+	}
+	return out
+}
+
+func TestStampKeepsKeyOrder(t *testing.T) {
+	got := string(stamp(map[string]any{"a": 1}, 5))
+	if got != `{"a":1,"_ts":5}` {
+		t.Fatalf("stamp map = %s", got)
+	}
+	type ordered struct {
+		Z string `json:"z"`
+		A string `json:"a"`
+	}
+	if got := string(stamp(ordered{"1", "2"}, 7)); got != `{"z":"1","a":"2","_ts":7}` {
+		t.Fatalf("stamp struct = %s", got)
+	}
+	if got := string(stamp(struct{}{}, 9)); got != `{"_ts":9}` {
+		t.Fatalf("stamp empty = %s", got)
+	}
+}
+
+func TestReplayAndLiveEvents(t *testing.T) {
+	st := newTestStore()
+	id := st.Create(Options{Provider: "logos-local", Mode: "proposal", SelectedGroups: []string{"structure"}})
+	st.Emit(id, "step", map[string]any{"step": "upload"}, -1)
+
+	info, replay, sub, running, ok := st.Subscribe(id)
+	if !ok || !running {
+		t.Fatalf("subscribe ok=%v running=%v", ok, running)
+	}
+	if info.Provider != "logos-local" || len(info.SelectedGroups) != 1 {
+		t.Fatalf("info = %+v", info)
+	}
+	if len(replay) != 1 || replay[0].Name != "step" {
+		t.Fatalf("replay = %v", names(replay))
+	}
+
+	st.Emit(id, "check-tokens", map[string]any{"groupId": "structure", "tokens": 10}, -1)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	live := sub.Next(ctx)
+	if len(live) != 1 || live[0].Name != "check-tokens" {
+		t.Fatalf("live = %v", names(live))
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(live[0].Data, &payload); err != nil || payload["_ts"] == nil {
+		t.Fatalf("live payload %s err %v", live[0].Data, err)
+	}
+}
+
+func TestRetryGuardDropsStaleAttempt(t *testing.T) {
+	st := newTestStore()
+	id := st.Create(Options{RetryCount: 0})
+	_, _, oldSub, _, _ := st.Subscribe(id)
+
+	st.CreateWithID(id, Options{RetryCount: 1})
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if got := names(oldSub.Next(ctx)); len(got) != 1 || got[0] != "retry" {
+		t.Fatalf("old subscriber got %v, want [retry]", got)
+	}
+
+	st.Emit(id, "step", map[string]any{"step": "old"}, 0) // stale attempt
+	st.Emit(id, "step", map[string]any{"step": "new"}, 1) // current attempt
+	st.SetStatus(id, "error", 0)                          // stale attempt must not finish it
+	if !st.Active(id) {
+		t.Fatal("stale SetStatus finished the new attempt")
+	}
+	_, replay, _, _, _ := st.Subscribe(id)
+	if len(replay) != 1 || string(replay[0].Data) == "" {
+		t.Fatalf("replay = %v", names(replay))
+	}
+	var p map[string]any
+	_ = json.Unmarshal(replay[0].Data, &p)
+	if p["step"] != "new" {
+		t.Fatalf("replayed %v, want the new attempt", p)
+	}
+}
+
+func TestFinishPrunesTransientEvents(t *testing.T) {
+	st := newTestStore()
+	id := st.Create(Options{})
+	for i := 0; i < 3; i++ {
+		st.Emit(id, "check-thinking", map[string]any{"groupId": "a", "text": i}, -1)
+		st.Emit(id, "check-thinking", map[string]any{"groupId": "b", "text": i}, -1)
+		st.Emit(id, "merge-tokens", map[string]any{"tokens": i}, -1)
+	}
+	st.Emit(id, "check-complete", map[string]any{"groupId": "a"}, -1)
+	st.Emit(id, "complete", map[string]any{}, -1)
+	st.SetStatus(id, "done", -1)
+
+	if st.Active(id) {
+		t.Fatal("session still active after done")
+	}
+	st.Emit(id, "late", map[string]any{}, -1) // ignored after finish
+	_, replay, _, running, _ := st.Subscribe(id)
+	if running {
+		t.Fatal("running after done")
+	}
+	got := names(replay)
+	want := []string{"check-thinking", "check-thinking", "merge-tokens", "check-complete", "complete"}
+	if len(got) != len(want) {
+		t.Fatalf("replay = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("replay = %v, want %v", got, want)
+		}
+	}
+	// The kept transient events are the last ones per source.
+	var last map[string]any
+	_ = json.Unmarshal(replay[0].Data, &last)
+	if last["text"] != float64(2) {
+		t.Fatalf("kept %v, want the last thinking event", last)
+	}
+}
+
+func TestCancel(t *testing.T) {
+	st := newTestStore()
+	id := st.Create(Options{})
+	cancelled := false
+	st.SetCancel(id, func() { cancelled = true })
+	if !st.Cancel(id, "Review cancelled") {
+		t.Fatal("Cancel returned false")
+	}
+	if !cancelled || st.Active(id) {
+		t.Fatalf("cancelled=%v active=%v", cancelled, st.Active(id))
+	}
+	if st.Cancel(id, "again") {
+		t.Fatal("second Cancel returned true")
+	}
+	_, replay, _, _, _ := st.Subscribe(id)
+	if got := names(replay); len(got) != 1 || got[0] != "error" {
+		t.Fatalf("replay = %v, want [error]", got)
+	}
+}
+
+func TestUnknownSession(t *testing.T) {
+	st := newTestStore()
+	if _, _, _, _, ok := st.Subscribe("missing"); ok {
+		t.Fatal("subscribe to unknown session succeeded")
+	}
+	st.Emit("missing", "x", nil, -1)
+	if st.Active("missing") {
+		t.Fatal("unknown session active")
+	}
+}
