@@ -66,12 +66,15 @@ type reviewDetail struct {
 	Annotations      map[string]any  `json:"annotations"`
 	RetryCount       int             `json:"retryCount"`
 	CanRetry         bool            `json:"canRetry"`
-	IsOwner          bool            `json:"isOwner"`
-	WorkflowStatus   string          `json:"workflowStatus"`
-	SupervisorID     *string         `json:"supervisorId"`
-	StudentID        *string         `json:"studentId"`
-	SupervisorName   *string         `json:"supervisorName"`
-	StudentName      *string         `json:"studentName"`
+	// Interrupted: the row says running but no worker runs it (for example after
+	// a restart); retry is allowed at once.
+	Interrupted    bool    `json:"interrupted"`
+	IsOwner        bool    `json:"isOwner"`
+	WorkflowStatus string  `json:"workflowStatus"`
+	SupervisorID   *string `json:"supervisorId"`
+	StudentID      *string `json:"studentId"`
+	SupervisorName *string `json:"supervisorName"`
+	StudentName    *string `json:"studentName"`
 }
 
 func (s *Server) getReview(c *gin.Context) {
@@ -94,6 +97,7 @@ func (s *Server) getReview(c *gin.Context) {
 		ShareHasPassword: r.SharePasswordHash != nil && *r.SharePasswordHash != "",
 		Annotations:      db.SanitizeAnnotations(db.ParseAnnotations(r.Annotations)),
 		RetryCount:       r.RetryCount, CanRetry: r.PdfPath != nil && *r.PdfPath != "", IsOwner: r.UserID == sess.User.ID,
+		Interrupted:    r.Status == "running" && !s.Sessions.Active(r.ID),
 		WorkflowStatus: r.WorkflowStatus, SupervisorID: r.SupervisorID, StudentID: r.StudentID,
 		SupervisorName: r.SupervisorName, StudentName: r.StudentName,
 	}

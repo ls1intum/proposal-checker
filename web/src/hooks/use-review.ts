@@ -202,6 +202,7 @@ export interface CompletedReview {
   retryCount: number;
   canRetry: boolean;
   isOwner?: boolean;
+  interrupted?: boolean; // Server: running, but no worker runs it (retry allowed at once)
   isStale?: boolean; // Computed when fetched for running reviews
   /** @deprecated Workflow status is no longer used in the UI. */
   workflowStatus?: string;
@@ -248,9 +249,10 @@ export function useCompletedReview(id: string, enabled: boolean) {
         // Compute staleness at fetch time (not render time) to satisfy linter
         // Use updatedAt (reset on retry) instead of createdAt to avoid false positives
         if (data.status === "running") {
+          // The server reports when no worker runs the review (e.g. after a restart).
           const STALE_RUNNING_MS = 20 * 60 * 1000;
           const referenceTime = data.updatedAt ?? data.createdAt;
-          data.isStale = Date.now() - new Date(referenceTime).getTime() > STALE_RUNNING_MS;
+          data.isStale = data.interrupted === true || Date.now() - new Date(referenceTime).getTime() > STALE_RUNNING_MS;
         }
         setReview(data);
       })
