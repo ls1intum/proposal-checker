@@ -12,7 +12,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"github.com/ls1intum/proposal-checker/server/internal/httpx"
-	"github.com/ls1intum/proposal-checker/server/internal/llm"
 )
 
 func (s *Server) publicBase(r *http.Request) string {
@@ -80,7 +79,6 @@ func (s *Server) Router() http.Handler {
 	a.GET("/review-templates", func(c *gin.Context) { s.listTemplates(c, "student") })
 	a.GET("/severity-weights", s.severityWeights)
 	a.GET("/users", s.users)
-	a.GET("/guidelines/:file", s.guideline)
 
 	a.POST("/review", s.postReview)
 	a.GET("/review/:id", s.getReview)
@@ -111,23 +109,6 @@ func (s *Server) Router() http.Handler {
 
 	r.NoRoute(s.spa)
 	return r
-}
-
-// guideline serves an embedded guideline file to signed-in users (replaces the
-// former server-rendered guidelines page).
-func (s *Server) guideline(c *gin.Context) {
-	if _, ok := s.requireAuth(c); !ok {
-		return
-	}
-	name := c.Param("file")
-	switch name {
-	case "proposal.md", "scientific-writing.md", "ai-transparency.md":
-	default:
-		jsonErr(c, 404, "Not found")
-		return
-	}
-	text, _ := llm.Guideline(name)
-	c.Data(200, "text/markdown; charset=utf-8", []byte(text))
 }
 
 // spa serves the built web client; unknown non-API paths get index.html.

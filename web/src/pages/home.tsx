@@ -78,7 +78,15 @@ const DEV_LOGIN_USERS = [
 ];
 
 function SignInLanding() {
-  const devMode = process.env.NEXT_PUBLIC_AUTH_DEV_MODE === "true";
+  const [devMode, setDevMode] = useState(false);
+  useEffect(() => {
+    fetch("/api/auth/providers")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((p) => setDevMode(!!p?.devMode))
+      .catch(() => setDevMode(false));
+  }, []);
+  // Return to the page that sent the user here (RequireAuth adds ?callbackUrl=).
+  const callbackUrl = new URLSearchParams(window.location.search).get("callbackUrl") ?? "/";
 
   return (
     <div className="relative flex min-h-screen items-center justify-center bg-slate-50 dark:bg-gradient-to-br dark:from-slate-950 dark:via-slate-900 dark:to-slate-950">
@@ -109,7 +117,7 @@ function SignInLanding() {
             {DEV_LOGIN_USERS.map((u) => (
               <button
                 key={u.key}
-                onClick={() => signIn("dev-login", { redirectTo: "/", userId: u.key })}
+                onClick={() => signIn("dev-login", { redirectTo: callbackUrl, userId: u.key })}
                 className="flex w-full items-center gap-3 rounded-lg border border-white/10 bg-white/5 px-4 py-2.5 text-left transition-colors hover:bg-white/10"
               >
                 <div className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-xs font-bold text-white/60">
@@ -125,7 +133,7 @@ function SignInLanding() {
           </div>
         ) : (
           <button
-            onClick={() => signIn("keycloak", { redirectTo: "/" })}
+            onClick={() => signIn("keycloak", { redirectTo: callbackUrl })}
             className="mt-10 flex w-full items-center justify-center gap-2.5 rounded-xl bg-blue-600 px-5 py-3 text-sm font-medium text-white transition-colors hover:bg-blue-500"
           >
             <LogIn className="h-4 w-4" />
