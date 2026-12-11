@@ -468,6 +468,10 @@ func (s *Server) retryReview(c *gin.Context) {
 		jsonErr(c, 410, "Source PDF has expired. Please upload again.")
 		return
 	}
+	// The active check, the claim and the session registration run under one
+	// lock per review, so overlapping retries cannot both start a worker.
+	unlock := s.lockRetry(r.ID)
+	defer unlock()
 	if s.Sessions.Active(r.ID) {
 		jsonErr(c, 409, "This review cannot be retried (it may be running or already completed)")
 		return
@@ -519,6 +523,15 @@ func (s *Server) retryReview(c *gin.Context) {
 		_ = s.DB.FailReview(fctx, r.ID, "Too many reviews are running. Please retry later.", db.ReviewMeta{UserID: claimed.UserID,
 			SupervisorID: claimed.SupervisorID, StudentID: claimed.StudentID}, claimed.RetryCount)
 		busy(c)
+		return
+	}
+	// An account erasure of the owner or student may have begun meanwhile: it
+	// marks the user before it deletes, and afterwards removes the sessions of
+	// the reviews it deleted, so one of the two checks catches this run.
+	if db.IsErased(claimed.UserID) || (claimed.StudentID != nil && db.IsErased(*claimed.StudentID)) {
+		s.Sessions.Cancel(r.ID, "Account deleted")
+		s.Sessions.Remove(r.ID)
+		jsonErr(c, 404, "Review not found")
 		return
 	}
 	meta := db.ReviewMeta{UserID: claimed.UserID, UserEmail: claimed.UserEmail, UserName: claimed.UserName, Provider: r.Provider,

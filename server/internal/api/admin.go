@@ -76,6 +76,12 @@ func (s *Server) deleteAccount(c *gin.Context) {
 	for _, rs := range affected {
 		s.Sessions.Remove(rs.ID)
 	}
+	// A retry admitted while the erasure ran has a session the snapshot above
+	// missed: stop and drop the sessions of every deleted review too.
+	for _, id := range res.DeletedReviewIDs {
+		s.Sessions.Cancel(id, "Account deleted")
+		s.Sessions.Remove(id)
+	}
 	_ = s.Auth.EndAllSessions(ctx, sess.User.ID)
 	deleted, failed := 0, 0
 	for _, p := range res.DeletedPdfPaths {

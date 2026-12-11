@@ -130,6 +130,7 @@ func (d *DB) ExportAllUserData(ctx context.Context, userID string) (map[string][
 // EraseResult reports what an erasure deleted.
 type EraseResult struct {
 	DeletedReviewCount int
+	DeletedReviewIDs   []string
 	DeletedPdfPaths    []string
 }
 
@@ -186,6 +187,7 @@ func (d *DB) eraseTx(ctx context.Context, userID string) (*EraseResult, error) {
 		}
 	}
 	res.DeletedReviewCount = len(ids)
+	res.DeletedReviewIDs = ids
 	exec := func(sql string, args ...any) error { _, err := tx.Exec(ctx, sql, args...); return err }
 
 	// Reviews uploaded for a student move to the student. A run of such a

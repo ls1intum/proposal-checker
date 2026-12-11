@@ -39,6 +39,16 @@ type Server struct {
 	// BG is the context of background work (pipelines); it ends at shutdown.
 	BG context.Context
 	wg sync.WaitGroup
+	// retryLocks serializes retry admission per review (one replica).
+	retryLocks sync.Map // review id -> *sync.Mutex
+}
+
+// lockRetry holds the retry lock of a review until the returned func runs.
+func (s *Server) lockRetry(id string) func() {
+	v, _ := s.retryLocks.LoadOrStore(id, &sync.Mutex{})
+	mu := v.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
 }
 
 // Wait blocks until background pipelines have finished.
