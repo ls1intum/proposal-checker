@@ -202,7 +202,7 @@ export function UploadVersionModal({
               className="rounded-md border border-white/10 bg-white/5 px-2 py-1 text-xs text-white/70 outline-none focus:border-white/20"
             >
               {providers.map((p) => (
-                <option key={p} value={p}>{PROVIDER_LABELS[p]}</option>
+                <option key={p} value={p}>{PROVIDER_LABELS[p] ?? p}</option>
               ))}
             </select>
           </div>

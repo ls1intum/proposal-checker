@@ -97,8 +97,9 @@ func (s *Server) getReview(c *gin.Context) {
 		ShareHasPassword: r.SharePasswordHash != nil && *r.SharePasswordHash != "",
 		Annotations:      db.SanitizeAnnotations(db.ParseAnnotations(r.Annotations)),
 		RetryCount:       r.RetryCount, IsOwner: r.UserID == sess.User.ID,
-		// Same rule as POST /retry: the uploader or an admin, with the PDF kept.
-		CanRetry:       r.PdfPath != nil && *r.PdfPath != "" && (r.UserID == sess.User.ID || sess.User.Role == "admin"),
+		// Same rule as POST /retry: the uploader or an admin, with the PDF kept,
+		// and a provider that still exists.
+		CanRetry:       r.PdfPath != nil && *r.PdfPath != "" && (r.UserID == sess.User.ID || sess.User.Role == "admin") && llm.IsProvider(r.Provider),
 		Interrupted:    r.Status == "running" && !s.Sessions.Active(r.ID),
 		WorkflowStatus: r.WorkflowStatus, SupervisorID: r.SupervisorID, StudentID: r.StudentID,
 		SupervisorName: r.SupervisorName, StudentName: r.StudentName,

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ls1intum/proposal-checker/server/internal/db"
+	"github.com/ls1intum/proposal-checker/server/internal/llm"
 )
 
 // ProviderAccess caches role_provider_config (port of provider-access.ts):
@@ -61,7 +62,15 @@ func (p *ProviderAccess) load(ctx context.Context) (map[string][]string, string)
 	}
 	m := map[string][]string{}
 	for _, r := range rows {
-		m[r.Role] = r.Providers
+		// Drop retired providers (Morpheus) that an older version may have stored,
+		// so they are neither offered nor sent back by the role editor.
+		kept := []string{}
+		for _, p := range r.Providers {
+			if llm.IsProvider(p) {
+				kept = append(kept, p)
+			}
+		}
+		m[r.Role] = kept
 	}
 	if p.version == before {
 		p.data, p.expires, p.status = m, now.Add(5*time.Minute), "db"
