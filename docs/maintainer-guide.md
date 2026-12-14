@@ -19,7 +19,7 @@ flowchart LR
   server -- SQL --> pg[(PostgreSQL)]
   retention --> pg
   server -- PDFs --> volume[(Upload volume)]
-  pipeline -- streaming HTTPS --> llm[LLM providers<br/>Logos, Morpheus]
+  pipeline -- streaming HTTPS --> llm[Logos LLM gateway]
   prometheus[Prometheus] -- bearer token :9090 --> server
 ```
 

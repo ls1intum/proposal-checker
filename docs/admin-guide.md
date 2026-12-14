@@ -71,11 +71,11 @@ Secrets (`secrets` in the chart, stored in a Kubernetes Secret):
 | `DATABASE_URL` | PostgreSQL connection string (when the bundled database is off) |
 | `PGPASSWORD` | Optional: the database password, when `DATABASE_URL` has none (the bundled database uses this) |
 | `METRICS_TOKEN` | Bearer token for `/metrics`. Empty disables the metrics port |
-| `CLOUD_LLM_API_KEY`, `CLOUD_LLM_BASE_URL`, `CLOUD_LLM_INSTRUCTOR_MODEL`, `CLOUD_LLM_STUDENT_MODEL`, `CLOUD_LLM_API_VERSION` | Cloud provider (Logos gateway or an Azure OpenAI endpoint) |
-| `LOGOS_LLM_API_KEY`, `LOGOS_LLM_BASE_URL`, `LOGOS_LLM_MODEL` | Logos open-weight model |
-| `MORPHEUS_LLM_API_KEY`, `MORPHEUS_LLM_BASE_URL`, `MORPHEUS_LLM_MODEL` | Morpheus open-weight model |
+| `LOGOS_LLM_API_KEY`, `LOGOS_LLM_BASE_URL` | Logos gateway; all models use this one key and URL |
+| `LOGOS_LLM_MODEL` | Open-weight model of the "Logos" provider |
+| `CLOUD_LLM_INSTRUCTOR_MODEL`, `CLOUD_LLM_STUDENT_MODEL` | Models of the "Cloud" provider (also served by Logos) |
 
-A provider without an API key is shown as unavailable. Which roles may use which provider is set in the app
+Without `LOGOS_LLM_API_KEY` no model is available. Which roles may use which provider is set in the app
 (Admin → Role configuration).
 
 `AUTH_DEV_MODE=true` enables test logins without Keycloak. Release images refuse to start with it; it works only

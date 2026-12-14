@@ -340,13 +340,12 @@ export interface ReviewState {
   startTime: number | null;
 }
 
-export const PROVIDER_TYPES = ["cloud", "logos-local", "morpheus"] as const;
+export const PROVIDER_TYPES = ["cloud", "logos-local"] as const;
 export type ProviderType = (typeof PROVIDER_TYPES)[number];
 
 export const PROVIDER_LABELS: Record<ProviderType, string> = {
   cloud: "Cloud (OpenAI)",
   "logos-local": "Logos (TUM)",
-  morpheus: "Morpheus (TUM)",
 };
 
 export function isProviderType(value: unknown): value is ProviderType {
@@ -354,11 +353,11 @@ export function isProviderType(value: unknown): value is ProviderType {
 }
 
 /**
- * Open-weight providers stream raw chain-of-thought (`delta.reasoning`, about
+ * The open-weight provider streams raw chain-of-thought (`delta.reasoning`, about
  * one chunk per token). The cloud provider streams Responses API summaries.
  */
 export function streamsRawReasoning(provider: ProviderType | null | undefined): boolean {
-  return provider === "logos-local" || provider === "morpheus";
+  return provider === "logos-local";
 }
 
 export interface ModelConfig {

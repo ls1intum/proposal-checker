@@ -110,7 +110,7 @@ func TestReasoningContentField(t *testing.T) {
 	f := &fakeServer{bodies: []string{body}}
 	srv := httptest.NewServer(f)
 	defer srv.Close()
-	m := NewModel(&ProviderConfig{Provider: "morpheus", APIKey: "k", BaseURL: srv.URL, Model: "gpt-oss-120b"}, Env{}, nil)
+	m := NewModel(&ProviderConfig{Provider: "logos-local", APIKey: "k", BaseURL: srv.URL, Model: "gpt-oss-120b"}, Env{}, nil)
 	var r strings.Builder
 	if err := m.Stream(context.Background(), []Message{{Role: "user", Text: "hi"}}, func(c Chunk) { r.WriteString(c.Reasoning) }); err != nil {
 		t.Fatal(err)
@@ -131,12 +131,12 @@ func responsesSSE(summary, output string) string {
 	return b.String()
 }
 
-func TestResponsesAPIAzure(t *testing.T) {
+func TestResponsesAPI(t *testing.T) {
 	f := &fakeServer{bodies: []string{responsesSSE("plan", "{}")}}
 	srv := httptest.NewServer(f)
 	defer srv.Close()
 
-	cfg := &ProviderConfig{Provider: "cloud", APIKey: "az", BaseURL: srv.URL + "/openai/v1", AzureAPIVersion: "preview", Model: "gpt-6-luna"}
+	cfg := &ProviderConfig{Provider: "cloud", APIKey: "lg", BaseURL: srv.URL + "/v1", Model: "gpt-6-luna"}
 	m := NewModel(cfg, Env{}, nil)
 	var reasoning, content strings.Builder
 	var usage *Usage
@@ -157,7 +157,7 @@ func TestResponsesAPIAzure(t *testing.T) {
 		t.Fatalf("usage = %+v", usage)
 	}
 	req := f.requests[0]
-	if req.Path != "/openai/v1/responses" || req.Query != "api-version=preview" || req.APIKey != "az" || req.Auth != "Bearer az" {
+	if req.Path != "/v1/responses" || req.Query != "" || req.APIKey != "" || req.Auth != "Bearer lg" {
 		t.Fatalf("request = %+v", req)
 	}
 	r, _ := req.Body["reasoning"].(map[string]any)
@@ -182,7 +182,7 @@ func TestResponsesFailedEvent(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 	if f.requests[0].Query != "" || f.requests[0].APIKey != "" {
-		t.Fatalf("non-Azure request has Azure fields: %+v", f.requests[0])
+		t.Fatalf("request has a query or an api-key header: %+v", f.requests[0])
 	}
 }
 

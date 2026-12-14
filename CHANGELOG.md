@@ -31,6 +31,9 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - Account deletion stops the user's running reviews. A review created for a person while that person's account
   is being deleted gets 409.
 - Sharing also answers 409 when an existing link does not accept the requested password.
+- All models run through the Logos gateway with one key: the "Cloud" provider now uses `LOGOS_LLM_API_KEY`
+  and `LOGOS_LLM_BASE_URL`. `CLOUD_LLM_API_KEY`, `CLOUD_LLM_BASE_URL` and `CLOUD_LLM_API_VERSION` are no
+  longer read; `CLOUD_LLM_INSTRUCTOR_MODEL` and `CLOUD_LLM_STUDENT_MODEL` stay.
 
 ### Added
 
@@ -46,5 +49,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   comment reactions, deadlines, schedules, peer pairing, prompt snippets, custom prompts, finding patterns,
   finding approvals, severity overrides, SLAs, token usage, review relationships, readiness checklist and
   the related admin dashboards. Their database tables stay untouched.
+- The Morpheus provider (never used in production) and direct Azure OpenAI endpoints. The database still
+  accepts the value `morpheus` in old rows.
 - Bulk actions (no entry in the audit log) and the workload and student-trends admin endpoints (no page in
   the web client used them).

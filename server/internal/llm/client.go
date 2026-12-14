@@ -9,7 +9,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -126,11 +125,7 @@ func apiErrorText(body string) string {
 }
 
 func (m *Model) endpoint(path string) string {
-	u := m.cfg.BaseURL + path
-	if m.cfg.AzureAPIVersion != "" {
-		u += "?api-version=" + url.QueryEscape(m.cfg.AzureAPIVersion)
-	}
-	return u
+	return m.cfg.BaseURL + path
 }
 
 func (m *Model) chatBody(msgs []Message) map[string]any {
@@ -207,9 +202,6 @@ func (m *Model) Stream(ctx context.Context, msgs []Message, fn func(Chunk)) erro
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "text/event-stream")
 	req.Header.Set("Authorization", "Bearer "+m.cfg.APIKey)
-	if m.cfg.AzureAPIVersion != "" {
-		req.Header.Set("api-key", m.cfg.APIKey)
-	}
 	resp, err := m.httpClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("connection error: %w", err)

@@ -553,7 +553,7 @@ func FormatModelLabel(id string) string {
 	return strings.TrimSpace(s)
 }
 
-var providerLabels = map[string]string{"cloud": "Cloud (OpenAI)", "logos-local": "Logos (TUM)", "morpheus": "Morpheus (TUM)"}
+var providerLabels = map[string]string{"cloud": "Cloud (OpenAI)", "logos-local": "Logos (TUM)"}
 
 type modelConfig struct {
 	ID       string `json:"id"`

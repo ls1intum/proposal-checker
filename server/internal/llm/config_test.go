@@ -8,42 +8,12 @@ import (
 
 // Ported from tests/provider-config.test.mjs (former TypeScript implementation).
 
-var logosCloud = Env{"CLOUD_LLM_BASE_URL": "https://logos.aet.cit.tum.de/v1/", "CLOUD_LLM_API_KEY": "test-key"}
-var azureCloud = Env{"CLOUD_LLM_BASE_URL": "https://example.openai.azure.com/", "CLOUD_LLM_API_KEY": "test-key"}
+var logosCloud = Env{"LOGOS_LLM_BASE_URL": "https://logos.aet.cit.tum.de/v1/", "LOGOS_LLM_API_KEY": "test-key"}
 
 func mustErr(t *testing.T, err error, sub string) {
 	t.Helper()
 	if err == nil || !strings.Contains(err.Error(), sub) {
 		t.Fatalf("want error containing %q, got %v", sub, err)
-	}
-}
-
-func TestAzureBaseURL(t *testing.T) {
-	for _, in := range []string{"https://example.openai.azure.com", "https://example.openai.azure.com/", "https://example.openai.azure.com/openai/v1/"} {
-		got, err := AzureV1BaseURL(in)
-		if err != nil || got != "https://example.openai.azure.com/openai/v1" {
-			t.Fatalf("%s -> %s %v", in, got, err)
-		}
-	}
-	_, err := AzureV1BaseURL("example.openai.azure.com")
-	if _, ok := err.(*ConfigError); !ok {
-		t.Fatalf("want ConfigError, got %v", err)
-	}
-	_, err = AzureV1BaseURL("http://example.openai.azure.com")
-	mustErr(t, err, "must use HTTPS")
-	_, err = AzureV1BaseURL("https://example.openai.azure.com/unexpected")
-	mustErr(t, err, "resource endpoint")
-}
-
-func TestIsAzureHost(t *testing.T) {
-	cases := map[string]bool{
-		"https://example.openai.azure.com/": true, "https://example.cognitiveservices.azure.com": true,
-		"https://logos.aet.cit.tum.de/v1": false, "https://openai.azure.com.evil.example/v1": false, "not a url": false,
-	}
-	for in, want := range cases {
-		if IsAzureHost(in) != want {
-			t.Errorf("IsAzureHost(%q) != %v", in, want)
-		}
 	}
 }
 
@@ -97,17 +67,14 @@ func TestCloudConfigs(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("logos: %+v %v", got, err)
 	}
-	got, err = GetProviderConfig("cloud", azureCloud, "student", "")
-	want = &ProviderConfig{Provider: "cloud", APIKey: "test-key", BaseURL: "https://example.openai.azure.com/openai/v1", AzureAPIVersion: AzureV1APIVersion, Model: DefaultCloudStudentModel}
-	if err != nil || !reflect.DeepEqual(got, want) {
-		t.Fatalf("azure: %+v %v", got, err)
+	// Both providers share the one Logos key and base URL.
+	logos, err := GetProviderConfig("logos-local", logosCloud, "", "")
+	if err != nil || logos.APIKey != got.APIKey || logos.BaseURL != got.BaseURL {
+		t.Fatalf("shared connection: %+v %+v %v", got, logos, err)
 	}
-	env := Env{"CLOUD_LLM_API_VERSION": "2025-04-01-preview"}
-	for k, v := range azureCloud {
-		env[k] = v
-	}
-	_, err = GetProviderConfig("cloud", env, "admin", "")
-	mustErr(t, err, "must be preview or v1")
+	// Settings of the removed separate cloud connection are ignored.
+	_, err = GetProviderConfig("cloud", Env{"CLOUD_LLM_API_KEY": "k", "CLOUD_LLM_BASE_URL": "https://example.openai.azure.com/"}, "admin", "")
+	mustErr(t, err, "LOGOS_LLM_API_KEY is missing")
 }
 
 func TestOpenWeightConfigs(t *testing.T) {
@@ -115,11 +82,7 @@ func TestOpenWeightConfigs(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(logos, &ProviderConfig{Provider: "logos-local", APIKey: "logos-key", BaseURL: DefaultLogosBaseURL, Model: DefaultLogosModel}) || logos.Model != "Qwen/Qwen3.8-27B" {
 		t.Fatalf("logos %+v %v", logos, err)
 	}
-	m, err := GetProviderConfig("morpheus", Env{"MORPHEUS_LLM_API_KEY": "morpheus-key"}, "", "")
-	if err != nil || !reflect.DeepEqual(m, &ProviderConfig{Provider: "morpheus", APIKey: "morpheus-key", BaseURL: DefaultMorpheusBaseURL, Model: DefaultMorpheusModel}) {
-		t.Fatalf("morpheus %+v %v", m, err)
-	}
-	env := Env{"LOGOS_LLM_API_KEY": "k", "MORPHEUS_LLM_API_KEY": "k"}
+	env := Env{"LOGOS_LLM_API_KEY": "k"}
 	if c, _ := GetProviderConfig("logos-local", env, "student", "gpt-6.1-sol"); c.Model != DefaultLogosModel {
 		t.Fatal("client model must be ignored")
 	}
@@ -131,17 +94,23 @@ func TestOpenWeightConfigs(t *testing.T) {
 	if err != nil || c.BaseURL != "https://llm.example/v1" || c.Model != "openai/gpt-oss-120b" {
 		t.Fatalf("override %+v %v", c, err)
 	}
-	_, err = GetProviderConfig("morpheus", Env{"MORPHEUS_LLM_API_KEY": "k", "MORPHEUS_LLM_BASE_URL": "http://insecure/v1"}, "", "")
-	mustErr(t, err, "MORPHEUS_LLM_BASE_URL must be a valid HTTPS URL")
+	_, err = GetProviderConfig("cloud", Env{"LOGOS_LLM_API_KEY": "k", "LOGOS_LLM_BASE_URL": "http://insecure/v1"}, "admin", "")
+	mustErr(t, err, "LOGOS_LLM_BASE_URL must be a valid HTTPS URL")
 }
 
 func TestMissingSettings(t *testing.T) {
-	_, err := GetProviderConfig("cloud", Env{"CLOUD_LLM_BASE_URL": "https://logos.aet.cit.tum.de/v1"}, "", "")
-	mustErr(t, err, "CLOUD_LLM_API_KEY is missing")
-	_, err = GetProviderConfig("cloud", Env{"CLOUD_LLM_API_KEY": "k"}, "", "")
-	mustErr(t, err, "CLOUD_LLM_BASE_URL is missing")
+	_, err := GetProviderConfig("cloud", Env{"LOGOS_LLM_BASE_URL": "https://logos.aet.cit.tum.de/v1"}, "", "")
+	mustErr(t, err, "LOGOS_LLM_API_KEY is missing")
+	c, err := GetProviderConfig("cloud", Env{"LOGOS_LLM_API_KEY": "k"}, "", "")
+	if err != nil || c.BaseURL != DefaultLogosBaseURL {
+		t.Fatalf("default base URL %+v %v", c, err)
+	}
 	_, err = GetProviderConfig("logos-local", Env{}, "", "")
 	mustErr(t, err, "LOGOS_LLM_API_KEY is missing")
-	_, err = GetProviderConfig("morpheus", Env{}, "", "")
-	mustErr(t, err, "MORPHEUS_LLM_API_KEY is missing")
+	// Morpheus was removed; old reviews may still name it.
+	if IsProvider("morpheus") {
+		t.Fatal("morpheus must not be a provider")
+	}
+	_, err = GetProviderConfig("morpheus", Env{"LOGOS_LLM_API_KEY": "k", "MORPHEUS_LLM_API_KEY": "k"}, "", "")
+	mustErr(t, err, "unknown provider morpheus")
 }

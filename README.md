@@ -38,11 +38,11 @@ Open [http://localhost:3000](http://localhost:3000).
 
 Admins choose per role which providers are enabled (Admin → Role configuration).
 
-- **Cloud** (OpenAI models via the Responses API): an OpenAI-compatible gateway such as Logos, or an Azure
-  OpenAI endpoint (`api-version` and the `api-key` header are added automatically). Admins and PhD researchers
-  can choose the instructor or the student model; students get the student model.
+Both providers run through the Logos gateway with one API key (`LOGOS_LLM_API_KEY`).
+
+- **Cloud** (OpenAI models via the Responses API, proxied by Logos). Admins and PhD researchers can choose the
+  instructor or the student model; students get the student model.
 - **Logos**: self-hosted open-weight model, OpenAI-compatible.
-- **Morpheus**: self-hosted open-weight model (Open WebUI API), off by default.
 
 ## Tech Stack
 
