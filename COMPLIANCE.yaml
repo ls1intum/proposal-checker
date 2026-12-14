@@ -37,7 +37,7 @@ deployment:
 data:
   personal_data: true
   pii_inventory: "docs/pii-inventory.md"
-  record_of_processing_activities: ""
+  record_of_processing_activities: "Entry in the TUM record of processing activities exists (confirmed by the owner, 2026-12-14)"
 
 requirements:
   # 1. Transport security
@@ -132,9 +132,9 @@ requirements:
     section: 4
     level: MUST
     check: No default secrets, separate secrets per environment, .env.example lists every secret
-    status: open
+    status: met
     evidence: "No default secrets: server/internal/config/config.go (AUTH_SECRET required, at least 32 characters), docker/docker-compose.yml (POSTGRES_PASSWORD required), empty secrets in helm/proposal-checker/values.yaml; .env.example lists every secret"
-    note: "Separate LLM API keys for local development: planned."
+    note: "Separate secrets per environment: production secrets exist only in the cluster Secret; local development uses its own LLM key, AUTH_SECRET and a local Keycloak client. All LLM calls use one Logos key (LOGOS_LLM_API_KEY)."
 
   # 5. Packaging and deployment
   containers:
@@ -340,9 +340,9 @@ requirements:
     section: 12
     level: MUST
     check: Entry in the TUM record of processing activities
-    status: open
-    evidence: ""
-    note: "Entry in the TUM record of processing activities to be requested by the owner."
+    status: met
+    evidence: "Entry exists in the TUM record of processing activities (confirmed by the owner, 2026-12-14)"
+    note: ""
   legal-pages:
     section: 12
     level: MUST
