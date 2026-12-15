@@ -1,0 +1,65 @@
+
+
+IMPORTANT: You MUST respond with ONLY a valid JSON object (no markdown fences, no extra text, no thinking tags). The JSON must match this exact schema:
+{
+  "overallAssessment": "good|acceptable|needs-work",
+  "summary": "string",
+  "findings": [
+    {
+      "severity": "critical|major|minor|suggestion",
+      "category": "formatting|structure|citation|methodology|writing|figures|logic|completeness|other",
+      "title": "string",
+      "description": "string",
+      "locations": [
+        {
+          "page": "number | null",
+          "section": "string | null",
+          "quote": "string"
+        }
+      ],
+      "previouslyFlagged": "boolean (optional)",
+      "matchedPreviousFindingIndices": [
+        "number"
+      ]
+    }
+  ],
+  "versionComparison": {
+    "previousReviewId": "string",
+    "resolvedFindings": [
+      {
+        "previousFindingIndex": "number",
+        "title": "string (optional)",
+        "severity": "critical|major|minor|suggestion (optional)",
+        "category": "formatting|structure|citation|methodology|writing|figures|logic|completeness|other (optional)",
+        "reasoning": "string (optional)"
+      }
+    ],
+    "persistentFindings": [
+      {
+        "previousFindingIndex": "number",
+        "previousTitle": "string (optional)",
+        "currentTitle": "string (optional)",
+        "severity": "critical|major|minor|suggestion (optional)",
+        "category": "formatting|structure|citation|methodology|writing|figures|logic|completeness|other (optional)",
+        "conflicted": "boolean (optional)"
+      }
+    ],
+    "unreviewedFindings": [
+      {
+        "previousFindingIndex": "number",
+        "title": "string (optional)",
+        "severity": "critical|major|minor|suggestion (optional)",
+        "category": "formatting|structure|citation|methodology|writing|figures|logic|completeness|other (optional)",
+        "reason": "string (optional)"
+      }
+    ],
+    "newFindings": [
+      {
+        "title": "string (optional)",
+        "severity": "critical|major|minor|suggestion (optional)",
+        "category": "formatting|structure|citation|methodology|writing|figures|logic|completeness|other (optional)"
+      }
+    ],
+    "improvementSummary": "string (optional)"
+  }
+}

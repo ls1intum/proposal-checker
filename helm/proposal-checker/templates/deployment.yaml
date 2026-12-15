@@ -26,23 +26,40 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
         fsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: {{ .Chart.Name }}
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
           ports:
             - name: http
               containerPort: {{ .Values.service.targetPort }}
               protocol: TCP
+            - name: metrics
+              containerPort: {{ .Values.metrics.port }}
+              protocol: TCP
           env:
+            - name: PORT
+              value: {{ .Values.service.targetPort | quote }}
+            - name: METRICS_PORT
+              value: {{ .Values.metrics.port | quote }}
             {{- range $key, $value := .Values.env }}
             - name: {{ $key }}
               value: {{ $value | quote }}
             {{- end }}
-            {{- /* Inject DATABASE_PASSWORD first so the DATABASE_URL template can reference it */}}
+            {{- /* The password goes in PGPASSWORD (read by pgx), not into the URL, so any characters work */}}
             {{- if .Values.postgresql.enabled }}
-            - name: DATABASE_PASSWORD
+            - name: PGPASSWORD
               valueFrom:
                 secretKeyRef:
                   name: {{ include "proposal-checker.fullname" . }}-postgresql
@@ -53,11 +70,11 @@ spec:
           envFrom:
             - secretRef:
                 name: {{ include "proposal-checker.fullname" . }}
-          {{- if .Values.persistence.enabled }}
           volumeMounts:
+            - name: tmp
+              mountPath: /tmp
             - name: uploads
               mountPath: /data/uploads
-          {{- end }}
           livenessProbe:
             httpGet:
               path: {{ .Values.probes.liveness.path }}
@@ -74,9 +91,14 @@ spec:
             timeoutSeconds: {{ .Values.probes.readiness.timeoutSeconds }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
-      {{- if .Values.persistence.enabled }}
       volumes:
+        - name: tmp
+          emptyDir: {}
         - name: uploads
+          {{- if .Values.persistence.enabled }}
           persistentVolumeClaim:
             claimName: {{ include "proposal-checker.fullname" . }}-uploads
-      {{- end }}
+          {{- else }}
+          # Without persistence the root file system is read-only, so uploads need their own volume.
+          emptyDir: {}
+          {{- end }}
