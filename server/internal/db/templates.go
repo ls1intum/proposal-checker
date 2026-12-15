@@ -115,8 +115,11 @@ type CheckPerformance struct {
 
 // InsertCheckPerformance records the metrics of one check run.
 func (d *DB) InsertCheckPerformance(ctx context.Context, e CheckPerformance) error {
+	// Written only while the review row exists: a late write after an erasure
+	// or retention purge would otherwise stay behind (no foreign key).
 	_, err := d.Pool.Exec(ctx, `INSERT INTO check_performance (review_id, check_group, duration_ms, prompt_tokens, completion_tokens, reasoning_tokens, status)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)`, e.ReviewID, e.CheckGroup, e.DurationMs, e.PromptTokens, e.CompletionTokens, e.ReasoningTokens, e.Status)
+		SELECT r.id, $2::text, $3::int, $4::int, $5::int, $6::int, $7::text FROM reviews r WHERE r.id = $1 FOR KEY SHARE`,
+		e.ReviewID, e.CheckGroup, e.DurationMs, e.PromptTokens, e.CompletionTokens, e.ReasoningTokens, e.Status)
 	return err
 }
 

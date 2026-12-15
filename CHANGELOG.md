@@ -34,6 +34,13 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - All models run through the Logos gateway with one key: the "Cloud" provider now uses `LOGOS_LLM_API_KEY`
   and `LOGOS_LLM_BASE_URL`. `CLOUD_LLM_API_KEY`, `CLOUD_LLM_BASE_URL` and `CLOUD_LLM_API_VERSION` are no
   longer read; `CLOUD_LLM_INSTRUCTOR_MODEL` and `CLOUD_LLM_STUDENT_MODEL` stay.
+- Deleting a review stops it if it still runs, and its live stream ends: the stream answers 404 for a deleted
+  review or for a user who may no longer read it.
+- A new version of a review without an assigned student can only be uploaded by its uploader (others get 403),
+  so the version stays with the same person.
+- After a review finishes, the page loads the saved review (marks, added findings, owner) before it allows
+  edits. When another account signs in in the same browser, open pages reload for that account.
+- With dev mode off, sessions from the dev login are no longer accepted.
 
 ### Added
 

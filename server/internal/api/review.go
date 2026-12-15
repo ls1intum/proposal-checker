@@ -133,6 +133,10 @@ func (s *Server) deleteReview(c *gin.Context) {
 		internal(c, "Failed to delete review", err)
 		return
 	}
+	// Stop a running pipeline and drop the in-memory stream, which would
+	// otherwise replay the result to the people named on the review.
+	s.Sessions.Cancel(r.ID, "Review deleted")
+	s.Sessions.Remove(r.ID)
 	audit(s, r.ID, sess, "review.deleted", map[string]any{"fileName": r.FileName})
 	writeJSON(c, 200, gin.H{"ok": true})
 }

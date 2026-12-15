@@ -166,7 +166,7 @@ func (d *DB) eraseTx(ctx context.Context, userID string) (*EraseResult, error) {
 	if err := lockPeople(ctx, tx, userID); err != nil {
 		return nil, err
 	}
-	rows, err := tx.Query(ctx, `SELECT id::text, pdf_path FROM reviews WHERE student_id = $1 OR (user_id = $1 AND (student_id IS NULL OR student_id = $1))`, userID)
+	rows, err := tx.Query(ctx, `SELECT id::text, pdf_path FROM reviews WHERE student_id = $1 OR (user_id = $1 AND (student_id IS NULL OR student_id = $1)) FOR UPDATE`, userID)
 	if err != nil {
 		return nil, err
 	}

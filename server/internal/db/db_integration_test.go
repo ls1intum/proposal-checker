@@ -314,3 +314,156 @@ func TestGetReviewPeopleOfDeletedReview(t *testing.T) {
 		t.Fatalf("unknown review: %+v %v", p, err)
 	}
 }
+
+// A soft-deleted review gets no late result and cannot be claimed for a retry.
+func TestSoftDeletedReviewIsNotFinishedOrRetried(t *testing.T) {
+	d := testDB(t)
+	ctx := context.Background()
+	m := meta("owner")
+	running, failed := uuid.NewString(), uuid.NewString()
+	for _, id := range []string{running, failed} {
+		if err := d.InsertReview(ctx, id, m, nil, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := d.FailReview(ctx, failed, "boom", m, 0); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{running, failed} {
+		if _, err := d.SoftDeleteReview(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := d.CompleteReview(ctx, running, map[string]any{"findings": []any{}}, m, 0); !errors.Is(err, ErrNotCurrent) {
+		t.Fatalf("complete after delete: got %v, want ErrNotCurrent", err)
+	}
+	if got := status(t, d, running); got != "running" {
+		t.Fatalf("deleted review finished: status %s", got)
+	}
+	if _, err := d.ClaimReviewForRetry(ctx, failed, "m", 0); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("retry claim of deleted review: got %v, want ErrNotFound", err)
+	}
+}
+
+func count(t *testing.T, d *DB, q string, args ...any) int {
+	t.Helper()
+	var n int
+	if err := d.Pool.QueryRow(context.Background(), q, args...).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// Metrics, audit and annotation history are written only for existing reviews;
+// account events (zero review ID) are always written.
+func TestDependentWritesNeedReview(t *testing.T) {
+	d := testDB(t)
+	ctx := context.Background()
+	id, gone := uuid.NewString(), uuid.NewString()
+	if err := d.InsertReview(ctx, id, meta("owner"), nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	uid, name := "owner", "Owner"
+	for _, rid := range []string{id, gone} {
+		if err := d.InsertCheckPerformance(ctx, CheckPerformance{ReviewID: rid, CheckGroup: "structure", DurationMs: 5, Status: "done"}); err != nil {
+			t.Fatal(err)
+		}
+		d.LogAuditEvent(ctx, rid, &uid, nil, "review.viewed", map[string]any{"x": 1}, &name)
+		d.LogAnnotationChange(ctx, rid, 0, uid, &name, "fixed")
+	}
+	d.LogAuditEvent(ctx, AccountAuditID, &uid, nil, "account.erased", nil, &name)
+	for _, tbl := range []string{"check_performance", "review_audit_log", "annotation_history"} {
+		if n := count(t, d, `SELECT count(*) FROM `+tbl+` WHERE review_id = $1`, id); n != 1 {
+			t.Fatalf("%s for existing review: %d rows, want 1", tbl, n)
+		}
+		if n := count(t, d, `SELECT count(*) FROM `+tbl+` WHERE review_id = $1`, gone); n != 0 {
+			t.Fatalf("%s for missing review: %d rows, want 0", tbl, n)
+		}
+	}
+	if n := count(t, d, `SELECT count(*) FROM review_audit_log WHERE review_id = $1 AND details IS NULL`, AccountAuditID); n != 1 {
+		t.Fatalf("account audit event: %d rows, want 1", n)
+	}
+	if n := count(t, d, `SELECT count(*) FROM review_audit_log WHERE review_id = $1 AND details->>'x' = '1'`, id); n != 1 {
+		t.Fatalf("audit details not stored as JSON: %d", n)
+	}
+}
+
+// A late metrics write waits for a running erasure (which locks the review
+// rows first) and then writes nothing, so no orphan row stays behind.
+func TestLateMetricsWriteWaitsForErasure(t *testing.T) {
+	d := testDB(t)
+	ctx := context.Background()
+	owner := "own-" + uuid.NewString()[:8]
+	id := uuid.NewString()
+	if err := d.InsertReview(ctx, id, meta(owner), nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := d.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	if _, err := tx.Exec(ctx, `SELECT id FROM reviews WHERE user_id = $1 FOR UPDATE`, owner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM check_performance WHERE review_id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- d.InsertCheckPerformance(ctx, CheckPerformance{ReviewID: id, CheckGroup: "structure", DurationMs: 5, Status: "done"})
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("metrics write did not wait for the erasure: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM reviews WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, d, `SELECT count(*) FROM check_performance WHERE review_id = $1`, id); n != 0 {
+		t.Fatalf("orphan metrics row after erasure: %d", n)
+	}
+}
+
+// A user upsert that started before an erasure waits for it and then does not
+// re-create the deleted user.
+func TestUpsertWaitsForErasure(t *testing.T) {
+	d := testDB(t)
+	ctx := context.Background()
+	user := "u-" + uuid.NewString()[:8]
+	tx, err := d.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	if err := lockPeople(ctx, tx, user); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- d.UpsertUser(ctx, user, user+"@example.org", "U", "student") }()
+	select {
+	case err := <-done:
+		t.Fatalf("upsert did not wait for the person lock: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	MarkErased(user) // the upsert already passed its first check
+	if _, err := tx.Exec(ctx, `DELETE FROM users WHERE id = $1`, user); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, d, `SELECT count(*) FROM users WHERE id = $1`, user); n != 0 {
+		t.Fatalf("erased user re-created: %d rows", n)
+	}
+}

@@ -38,8 +38,10 @@ export default function ReviewPage() {
   const isRunning = state.status === "running";
   const hasResult = !!state.result;
   const hasError = state.status === "error";
-  // Also loaded after a live error: the stored review says whether this user may retry.
-  const { review, loading: dbLoading, error: dbError } = useCompletedReview(id, notFound || hasError);
+  // Also loaded after a live error (the stored review says whether this user
+  // may retry) and after a live result (stored annotations, manual findings
+  // and ownership; the stream replays only the pipeline output).
+  const { review, loading: dbLoading, error: dbError } = useCompletedReview(id, notFound || hasError || hasResult);
   const [cancelInFlight, setCancelInFlight] = useState(false);
 
   const handleCancel = useCallback(async () => {
@@ -115,7 +117,22 @@ export default function ReviewPage() {
 
   // ── Live SSE: results view ──────────────────────────────────────────────
   if (hasResult) {
-    return <ResultsView feedback={state.result!} reviewId={id} reviewMode={state.mode ?? undefined} checkGroups={state.checkGroups} isOwner provider={state.provider ?? undefined} />;
+    if (review?.status === "done" && review.feedback) {
+      return <ResultsView feedback={review.feedback} fileName={review.fileName} reviewId={id} shareToken={review.shareToken} shareExpiresAt={review.shareExpiresAt} shareHasPassword={review.shareHasPassword} reviewMode={review.reviewMode} checkGroups={state.checkGroups} initialAnnotations={review.annotations} isOwner={review.isOwner !== false} supervisorName={review.supervisorName} studentName={review.studentName} provider={review.provider as ProviderType} />;
+    }
+    if (!dbError) {
+      return (
+        <PageShell title="Loading Review..." subtitle="Fetching results...">
+          <div className="flex items-center justify-center gap-2 py-16">
+            <ThinkingBubble />
+            <span className="text-xs text-slate-400 dark:text-white/40">Loading review...</span>
+          </div>
+        </PageShell>
+      );
+    }
+    // The stored review could not be loaded: show the live result read-only,
+    // so no edit can overwrite stored annotations.
+    return <ResultsView feedback={state.result!} reviewId={id} reviewMode={state.mode ?? undefined} checkGroups={state.checkGroups} isOwner={false} provider={state.provider ?? undefined} />;
   }
 
   // ── Live SSE: processing / error view ───────────────────────────────────
@@ -185,7 +202,9 @@ function ResultsView({ feedback: initialFeedback, fileName, reviewId, shareToken
     ? currentVersion.versionNumber === Math.max(...versionInfo!.versions.map((v) => v.versionNumber))
     : true;
   const latestDoneVersion = versionInfo?.versions.filter((v) => v.status === "done").sort((a, b) => b.versionNumber - a.versionNumber)[0];
-  const canUploadVersion = isOwner !== false || isSupervisor;
+  // Without an assigned student only the uploader may add a version (the server
+  // refuses it for others, so the version stays with the document's owner).
+  const canUploadVersion = isOwner !== false || (isSupervisor && !!studentName);
   // Show button when: user has access AND (not in a version chain yet, OR is the latest version)
   const showUploadButton = canUploadVersion && (isLatestVersion || !currentVersion);
 

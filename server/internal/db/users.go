@@ -75,37 +75,57 @@ func (d *DB) UpsertUser(ctx context.Context, id, email, name, role string) error
 	if done {
 		return nil
 	}
+	tx, err := d.Pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	var oldIDs []string
 	if email != "" {
-		rows, err := d.Pool.Query(ctx, `SELECT id FROM users WHERE email = $1 AND id != $2`, email, id)
+		rows, err := tx.Query(ctx, `SELECT id FROM users WHERE email = $1 AND id != $2`, email, id)
 		if err != nil {
 			return err
 		}
-		oldIDs, err := rowsTo(rows, func(r pgx.Rows) (string, error) { var s string; return s, r.Scan(&s) })
+		oldIDs, err = rowsTo(rows, func(r pgx.Rows) (string, error) { var s string; return s, r.Scan(&s) })
 		if err != nil {
 			return err
-		}
-		for _, oldID := range oldIDs {
-			for _, q := range []string{
-				`UPDATE reviews SET user_id = $1 WHERE user_id = $2`,
-				`UPDATE reviews SET student_id = $1 WHERE student_id = $2`,
-				`UPDATE reviews SET supervisor_id = $1 WHERE supervisor_id = $2`,
-				`UPDATE review_audit_log SET user_id = $1 WHERE user_id = $2`,
-			} {
-				if _, err := d.Pool.Exec(ctx, q, id, oldID); err != nil {
-					return err
-				}
-			}
-			if _, err := d.Pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, oldID); err != nil {
-				return err
-			}
-			slog.Info("migrated user identity", "old_id", oldID, "new_id", id)
 		}
 	}
-	_, err := d.Pool.Exec(ctx, `INSERT INTO users (id, email, name, role, updated_at)
+	// An account erasure holds the person lock until it commits and marks the
+	// id first: checked again under the lock, an upsert that started before the
+	// erasure cannot re-create the deleted user.
+	if err := lockPeople(ctx, tx, append([]string{id}, oldIDs...)...); err != nil {
+		return err
+	}
+	if IsErased(id) {
+		return nil
+	}
+	for _, oldID := range oldIDs {
+		if IsErased(oldID) {
+			continue
+		}
+		for _, q := range []string{
+			`UPDATE reviews SET user_id = $1 WHERE user_id = $2`,
+			`UPDATE reviews SET student_id = $1 WHERE student_id = $2`,
+			`UPDATE reviews SET supervisor_id = $1 WHERE supervisor_id = $2`,
+			`UPDATE review_audit_log SET user_id = $1 WHERE user_id = $2`,
+		} {
+			if _, err := tx.Exec(ctx, q, id, oldID); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM users WHERE id = $1`, oldID); err != nil {
+			return err
+		}
+		slog.Info("migrated user identity", "old_id", oldID, "new_id", id)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO users (id, email, name, role, updated_at)
 		VALUES ($1, $2, $3, $4, NOW())
 		ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email, name = EXCLUDED.name, role = EXCLUDED.role, updated_at = NOW()`,
-		id, email, name, role)
-	if err != nil {
+		id, email, name, role); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
 	upsertedMu.Lock()

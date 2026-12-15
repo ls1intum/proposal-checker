@@ -239,7 +239,7 @@ func commentMap(c Comment) map[string]any {
 func (d *DB) ClaimReviewForRetry(ctx context.Context, id, model string, expectedRetry int) (*ReviewRow, error) {
 	r, err := scanReview(d.Pool.QueryRow(ctx, `UPDATE reviews r SET status = 'running', model = $2, error_message = NULL,
 		feedback = NULL, completed_at = NULL, annotations = '{}', retry_count = retry_count + 1, updated_at = NOW()
-		WHERE id = $1 AND retry_count = $3 AND status IN ('error', 'running')
+		WHERE id = $1 AND retry_count = $3 AND status IN ('error', 'running') AND deleted_at IS NULL
 		RETURNING `+reviewCols, id, model, expectedRetry), false)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound

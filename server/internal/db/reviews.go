@@ -203,7 +203,7 @@ func (d *DB) finishReview(ctx context.Context, id, status string, feedback any, 
 		args = []any{id, errMsg, retryCount}
 	}
 	tag, err := d.Pool.Exec(ctx, `UPDATE reviews SET `+setClause+`, completed_at = NOW(), updated_at = NOW()
-		WHERE id = $1 AND status = 'running' AND retry_count = $3`, args...)
+		WHERE id = $1 AND status = 'running' AND retry_count = $3 AND deleted_at IS NULL`, args...)
 	if err != nil {
 		return err
 	}

@@ -23,6 +23,9 @@ type AuditLogRow struct {
 	CreatedAt ISOTime         `json:"createdAt"`
 }
 
+// AccountAuditID is the review_id of audit events that belong to no review.
+const AccountAuditID = "00000000-0000-0000-0000-000000000000"
+
 // LogAuditEvent records an audit entry; errors are only logged. It outlives a
 // cancelled request but waits at most 5 seconds, so a stalled database cannot
 // hold the request (or a review slot) forever.
@@ -34,8 +37,15 @@ func (d *DB) LogAuditEvent(ctx context.Context, reviewID string, userID, userEma
 	}
 	actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	if _, err := d.Pool.Exec(actx, `INSERT INTO review_audit_log (review_id, user_id, user_email, user_name, action, details)
-		VALUES ($1, $2, $3, $4, $5, $6)`, reviewID, userID, userEmail, userName, action, det); err != nil {
+	// Review events are written only while the review row exists (see
+	// InsertCheckPerformance); account events use the zero ID and no review.
+	q := `INSERT INTO review_audit_log (review_id, user_id, user_email, user_name, action, details)
+		SELECT r.id, $2::text, $3::text, $4::text, $5::text, $6::jsonb FROM reviews r WHERE r.id = $1 FOR KEY SHARE`
+	if reviewID == AccountAuditID {
+		q = `INSERT INTO review_audit_log (review_id, user_id, user_email, user_name, action, details)
+		VALUES ($1, $2, $3, $4, $5, $6)`
+	}
+	if _, err := d.Pool.Exec(actx, q, reviewID, userID, userEmail, userName, action, det); err != nil {
 		slog.Error("audit log failed", "error", err)
 	}
 }
@@ -60,7 +70,7 @@ func (d *DB) GetAuditLog(ctx context.Context, reviewID string) ([]AuditLogRow, e
 // LogAnnotationChange records a status change; errors are only logged.
 func (d *DB) LogAnnotationChange(ctx context.Context, reviewID string, findingIndex int, userID string, userName *string, status string) {
 	if _, err := d.Pool.Exec(context.WithoutCancel(ctx), `INSERT INTO annotation_history (review_id, finding_index, user_id, user_name, status)
-		VALUES ($1, $2, $3, $4, $5)`, reviewID, findingIndex, userID, userName, status); err != nil {
+		SELECT r.id, $2::int, $3::text, $4::text, $5::text FROM reviews r WHERE r.id = $1 FOR KEY SHARE`, reviewID, findingIndex, userID, userName, status); err != nil {
 		slog.Error("annotation history failed", "error", err)
 	}
 }

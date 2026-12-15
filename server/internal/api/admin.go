@@ -47,7 +47,7 @@ func (s *Server) deleteAccount(c *gin.Context) {
 			return
 		}
 	}
-	audit(s, "00000000-0000-0000-0000-000000000000", sess, "account.erased", map[string]any{"userName": sess.User.Name})
+	audit(s, db.AccountAuditID, sess, "account.erased", map[string]any{"userName": sess.User.Name})
 	// Stop this user's running reviews first, so a late result cannot write
 	// them back. Their in-memory streams (which replay results) go once the
 	// erasure succeeded.

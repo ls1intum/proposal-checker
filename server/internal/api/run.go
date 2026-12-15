@@ -591,6 +591,13 @@ func (s *Server) postVersion(c *gin.Context) {
 		jsonErr(c, 409, "Parent review must be completed before uploading a new version")
 		return
 	}
+	// The new version must belong to the same person as the parent. Without an
+	// assigned student it would belong to the uploader, so only the parent's
+	// uploader may add it (an admin would otherwise take over the document).
+	if (parent.StudentID == nil || *parent.StudentID == "") && sess.User.ID != parent.UserID {
+		jsonErr(c, 403, "Only the uploader can add a new version of an unassigned review")
+		return
+	}
 	if g, err := s.DB.GetVersionGroup(ctx, parentID); err != nil {
 		internal(c, "Failed to load versions", err)
 		return
@@ -759,6 +766,17 @@ func (s *Server) stream(c *gin.Context) {
 	rs := s.Sessions.Get(id)
 	uid := sess.User.ID
 	if rs == nil || !(rs.UserID == uid || rs.StudentID == uid || rs.SupervisorID == uid || sess.User.Role == "admin") {
+		jsonErr(c, 404, "Review not found")
+		return
+	}
+	// The stored review decides too: a deleted review, or one this user may no
+	// longer read, is not replayed from memory.
+	r, err := s.DB.GetReviewByID(c.Request.Context(), id)
+	if err != nil {
+		internal(c, "Failed to load review", err)
+		return
+	}
+	if r == nil || !canAccessReview(sess, r) {
 		jsonErr(c, 404, "Review not found")
 		return
 	}

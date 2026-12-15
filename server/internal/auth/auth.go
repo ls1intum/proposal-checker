@@ -298,6 +298,12 @@ func (s *Service) Lookup(c *gin.Context) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Every Keycloak login stores an ID token; a session without one comes from
+	// the dev login and is not valid when dev mode is off.
+	if !s.cfg.DevMode && row.IDTokenEnc == nil {
+		_ = s.db.DeleteAppSession(ctx, row.IDHash)
+		return nil, nil
+	}
 	if time.Now().After(row.AccessExpiresAt) && !s.cfg.DevMode {
 		row, err = s.refresh(ctx, row)
 		if err != nil {

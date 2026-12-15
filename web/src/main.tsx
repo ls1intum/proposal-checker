@@ -1,4 +1,4 @@
-import { Fragment, StrictMode, Suspense, lazy, useEffect } from "react";
+import { Fragment, StrictMode, Suspense, lazy, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useParams } from "react-router";
@@ -40,6 +40,22 @@ function KeyedByParams({ children }: { children: ReactNode }) {
   return <Fragment key={JSON.stringify(params)}>{children}</Fragment>;
 }
 
+/**
+ * Remount every page when another account signs in (for example in a second
+ * tab), so no page keeps data, requests or streams of the previous user.
+ */
+function UserBoundary({ children }: { children: ReactNode }) {
+  const { data, status } = useSession();
+  const user = status === "authenticated" && data?.user ? `${data.user.id}:${data.user.role}` : null;
+  const [last, setLast] = useState<string | null>(null);
+  const [generation, setGeneration] = useState(0);
+  if (user !== null && user !== last) {
+    if (last !== null) setGeneration((g) => g + 1);
+    setLast(user);
+  }
+  return <Fragment key={generation}>{children}</Fragment>;
+}
+
 function Title() {
   const location = useLocation();
   useEffect(() => {
@@ -57,6 +73,7 @@ createRoot(document.getElementById("root")!).render(
         <ThemeProvider>
           <TooltipProvider>
             <Title />
+            <UserBoundary>
             <Suspense fallback={null}>
               <Routes>
                 <Route path="/" element={<Home />} />
@@ -71,6 +88,7 @@ createRoot(document.getElementById("root")!).render(
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>
             </Suspense>
+            </UserBoundary>
           </TooltipProvider>
         </ThemeProvider>
       </SessionProvider>
