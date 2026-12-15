@@ -41,6 +41,10 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - After a review finishes, the page loads the saved review (marks, added findings, owner) before it allows
   edits. When another account signs in in the same browser, open pages reload for that account.
 - With dev mode off, sessions from the dev login are no longer accepted.
+- Uploads send the account the page was opened with; when another account has signed in since, the server
+  answers 409 (optional form field `expectedUserId`). A batch upload stops when its page closes.
+- When a supervisor deletes their account, a review that a third person (an admin) uploaded for their student
+  moves to the student.
 
 ### Added
 

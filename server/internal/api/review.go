@@ -129,7 +129,11 @@ func (s *Server) deleteReview(c *gin.Context) {
 		jsonErr(c, 404, "Review not found")
 		return
 	}
+	// Under the retry lock: a retry either sees the deleted row (its claim
+	// fails) or has registered its session, which is stopped here.
+	unlock := s.lockRetry(r.ID)
 	if _, err := s.DB.SoftDeleteReview(c.Request.Context(), r.ID); err != nil {
+		unlock()
 		internal(c, "Failed to delete review", err)
 		return
 	}
@@ -137,6 +141,7 @@ func (s *Server) deleteReview(c *gin.Context) {
 	// otherwise replay the result to the people named on the review.
 	s.Sessions.Cancel(r.ID, "Review deleted")
 	s.Sessions.Remove(r.ID)
+	unlock()
 	audit(s, r.ID, sess, "review.deleted", map[string]any{"fileName": r.FileName})
 	writeJSON(c, 200, gin.H{"ok": true})
 }

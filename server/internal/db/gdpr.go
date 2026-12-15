@@ -201,6 +201,15 @@ func (d *DB) eraseTx(ctx context.Context, userID string) (*EraseResult, error) {
 		WHERE user_id = $1 AND student_id IS NOT NULL AND student_id != $1`, userID); err != nil {
 		return nil, err
 	}
+	// A review a third person (an admin) uploaded for this supervisor's student
+	// moves to the student too; otherwise the student would lose it.
+	if err := exec(`UPDATE reviews SET user_id = student_id,
+		user_email = COALESCE((SELECT email FROM users WHERE users.id = reviews.student_id), user_email),
+		user_name = COALESCE((SELECT name FROM users WHERE users.id = reviews.student_id), user_name),
+		supervisor_id = NULL, student_id = NULL, updated_at = NOW()
+		WHERE supervisor_id = $1 AND user_id != $1 AND student_id IS NOT NULL AND student_id != $1 AND user_id != student_id`, userID); err != nil {
+		return nil, err
+	}
 	if err := exec(`UPDATE reviews SET supervisor_id = NULL, student_id = NULL, updated_at = NOW() WHERE supervisor_id = $1 AND user_id != $1`, userID); err != nil {
 		return nil, err
 	}

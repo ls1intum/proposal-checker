@@ -1,4 +1,5 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
+import { useSession } from "@/lib/session";
 import type { ProviderType, ReviewMode, CheckGroupId } from "@/types/review";
 
 export type BatchFileStatus = "queued" | "uploading" | "done" | "error";
@@ -20,6 +21,16 @@ export interface BatchFileEntry {
 export function useBatchReview() {
   const [files, setFiles] = useState<BatchFileEntry[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // The account this page shows; the server refuses uploads for another one.
+  const userId = useSession().data?.user?.id;
+  // Stop the upload loop when the page unmounts (also on an account switch).
+  const unmounted = useRef(false);
+  useEffect(() => {
+    unmounted.current = false;
+    return () => {
+      unmounted.current = true;
+    };
+  }, []);
 
   const addFiles = useCallback((newFiles: File[]) => {
     setFiles((prev) => [
@@ -48,6 +59,7 @@ export function useBatchReview() {
       const totalCount = files.length;
 
       for (let i = 0; i < files.length; i++) {
+        if (unmounted.current) break;
         // Mark current file as uploading
         setFiles((prev) =>
           prev.map((entry, idx) =>
@@ -65,6 +77,7 @@ export function useBatchReview() {
         }
         if (opts?.supervisorId) formData.append("supervisorId", opts.supervisorId);
         if (opts?.studentId) formData.append("studentId", opts.studentId);
+        if (userId) formData.append("expectedUserId", userId);
 
         try {
           const response = await fetch("/api/review", {
@@ -123,7 +136,7 @@ export function useBatchReview() {
       setIsSubmitting(false);
       return { successCount, totalCount };
     },
-    [files]
+    [files, userId]
   );
 
   return { files, addFiles, removeFile, clearFiles, submitAll, isSubmitting };

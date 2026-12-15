@@ -11,6 +11,7 @@ import type {
   Annotations,
 } from "@/types/review";
 import { CHECK_GROUPS, ALL_CHECK_GROUP_META, getCheckGroups } from "@/types/review";
+import { useSession } from "@/lib/session";
 
 const INITIAL_STATE: ReviewState = {
   status: "idle",
@@ -47,6 +48,8 @@ const INITIAL_STATE: ReviewState = {
  * returns the session UUID on success, or null with an error message on failure.
  */
 export function useReview() {
+  // The account this page shows; the server refuses the upload for another one.
+  const userId = useSession().data?.user?.id;
   const [error, setError] = useState<string | null>(null);
   const [isUploading, setIsUploading] = useState(false);
 
@@ -65,6 +68,7 @@ export function useReview() {
       }
       if (opts?.supervisorId) formData.append("supervisorId", opts.supervisorId);
       if (opts?.studentId) formData.append("studentId", opts.studentId);
+      if (userId) formData.append("expectedUserId", userId);
 
       try {
         const response = await fetch("/api/review", {
@@ -106,7 +110,7 @@ export function useReview() {
         return null;
       }
     },
-    []
+    [userId]
   );
 
   return { startReview, error, isUploading };

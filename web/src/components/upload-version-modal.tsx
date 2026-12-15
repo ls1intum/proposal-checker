@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import { useRouter } from "@/lib/nav";
+import { useSession } from "@/lib/session";
 import type { ModelConfig, ProviderType } from "@/types/review";
 import { PROVIDER_LABELS } from "@/types/review";
 import { cn } from "@/lib/utils";
@@ -20,6 +21,8 @@ export function UploadVersionModal({
   parentProvider,
 }: UploadVersionModalProps) {
   const router = useRouter();
+  // The account this page shows; the server refuses the upload for another one.
+  const userId = useSession().data?.user?.id;
   const [provider, setProvider] = useState<ProviderType>(parentProvider);
   const [file, setFile] = useState<File | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -87,6 +90,7 @@ export function UploadVersionModal({
       const formData = new FormData();
       formData.append("file", file);
       formData.append("provider", provider);
+      if (userId) formData.append("expectedUserId", userId);
 
       const res = await fetch(`/api/review/${parentReviewId}/version`, {
         method: "POST",
@@ -107,7 +111,7 @@ export function UploadVersionModal({
       setError(err instanceof Error ? err.message : "An unknown error occurred");
       setSubmitting(false);
     }
-  }, [file, submitting, provider, parentReviewId, router]);
+  }, [file, submitting, provider, parentReviewId, router, userId]);
 
   if (!open) return null;
 

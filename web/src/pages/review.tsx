@@ -130,9 +130,13 @@ export default function ReviewPage() {
         </PageShell>
       );
     }
-    // The stored review could not be loaded: show the live result read-only,
-    // so no edit can overwrite stored annotations.
-    return <ResultsView feedback={state.result!} reviewId={id} reviewMode={state.mode ?? undefined} checkGroups={state.checkGroups} isOwner={false} provider={state.provider ?? undefined} />;
+    // The stored review decides: deleted, no access, or not loadable. The live
+    // result is not shown without it.
+    return (
+      <PageShell title="Review Not Found">
+        <StatusCard variant="neutral" title={dbError} buttonLabel="Start New Review" />
+      </PageShell>
+    );
   }
 
   // ── Live SSE: processing / error view ───────────────────────────────────
@@ -240,12 +244,12 @@ function ResultsView({ feedback: initialFeedback, fileName, reviewId, shareToken
   for (const key of allKeys) {
     const ann = annotations[key];
     const comm = commentAnnotations[key];
+    // Status only from useAnnotations (a removed mark stays removed), comments
+    // only from useComments.
     mergedAnnotations[key] = {
-      ...ann,
-      ...comm,
       updatedAt: ann?.updatedAt ?? comm?.updatedAt ?? new Date().toISOString(),
       ...(ann?.status ? { status: ann.status } : {}),
-      ...(comm?.comments?.length ? { comments: comm.comments } : ann?.comments?.length ? { comments: ann.comments } : {}),
+      ...(comm?.comments?.length ? { comments: comm.comments } : {}),
     };
   }
 

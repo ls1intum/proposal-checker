@@ -467,3 +467,34 @@ func TestUpsertWaitsForErasure(t *testing.T) {
 		t.Fatalf("erased user re-created: %d rows", n)
 	}
 }
+
+// A review an admin uploaded for a supervisor's student moves to the student
+// when the supervisor is erased, and the student's own erasure then deletes it.
+func TestSupervisorErasureKeepsThirdPartyReviewWithStudent(t *testing.T) {
+	d := testDB(t)
+	ctx := context.Background()
+	admin, student, sup := "adm-"+uuid.NewString()[:8], "stu-"+uuid.NewString()[:8], "sup-"+uuid.NewString()[:8]
+	id := uuid.NewString()
+	m := meta(admin)
+	m.StudentID, m.SupervisorID = &student, &sup
+	if err := d.InsertReview(ctx, id, m, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.EraseAllUserData(ctx, sup); err != nil {
+		t.Fatal(err)
+	}
+	var owner string
+	var st, sp *string
+	if err := d.Pool.QueryRow(ctx, `SELECT user_id, student_id, supervisor_id FROM reviews WHERE id = $1`, id).Scan(&owner, &st, &sp); err != nil {
+		t.Fatal(err)
+	}
+	if owner != student || st != nil || sp != nil {
+		t.Fatalf("after supervisor erasure: owner %s student %v supervisor %v, want owner %s and no pair", owner, st, sp, student)
+	}
+	if _, err := d.EraseAllUserData(ctx, student); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, d, `SELECT count(*) FROM reviews WHERE id = $1`, id); n != 0 {
+		t.Fatalf("student erasure left the review: %d", n)
+	}
+}
