@@ -307,7 +307,7 @@ func (s *Server) postReview(c *gin.Context) {
 	// The page sends the account it was opened with: an upload from a tab that
 	// still shows another account (signed in elsewhere since) is refused.
 	if exp, _ := formValue(form, "expectedUserId"); exp != "" && exp != sess.User.ID {
-		jsonErr(c, 409, "You are now signed in with another account. Reload the page and upload again.")
+		writeJSON(c, 409, gin.H{"error": "You are now signed in with another account. Reload the page and upload again.", "code": "account_changed"})
 		return
 	}
 	if len(form.File["file"]) == 0 {
@@ -623,7 +623,7 @@ func (s *Server) postVersion(c *gin.Context) {
 		return
 	}
 	if exp, _ := formValue(form, "expectedUserId"); exp != "" && exp != sess.User.ID {
-		jsonErr(c, 409, "You are now signed in with another account. Reload the page and upload again.")
+		writeJSON(c, 409, gin.H{"error": "You are now signed in with another account. Reload the page and upload again.", "code": "account_changed"})
 		return
 	}
 	fh, data, ok := s.readPDF(c, form)

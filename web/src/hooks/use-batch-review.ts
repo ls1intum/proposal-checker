@@ -102,11 +102,15 @@ export function useBatchReview() {
               }
             }
 
+            // Another account signed in since the page opened: stop, so the
+            // remaining files do not use up that account's upload limit.
+            const accountChanged = response.status === 409 && errorData.code === "account_changed";
             setFiles((prev) =>
               prev.map((entry, idx) =>
-                idx === i ? { ...entry, status: "error", error: errorMessage } : entry
+                idx === i || (accountChanged && idx > i) ? { ...entry, status: "error", error: errorMessage } : entry
               )
             );
+            if (accountChanged) break;
           } else {
             const data = await response.json();
             const reviewId = data.id as string;
